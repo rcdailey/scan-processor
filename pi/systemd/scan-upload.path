@@ -1,0 +1,9 @@
+[Unit]
+Description=Upload a scan as soon as it lands in the inbox
+
+[Path]
+# Fires when scan-to-inbox renames a finished PDF into the inbox.
+PathModified=/srv/scans/inbox
+
+[Install]
+WantedBy=multi-user.target

@@ -29,6 +29,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check && uv run ruff format --check
       - run: uv run mypy
+      - run: shellcheck pi/install pi/scan-upload pi/scan-to-inbox .github/actions/*/*.sh
       - run: uv run pytest
         env:
           OPENCLOUD_TEST_URL: ${{ steps.opencloud.outputs.url }}

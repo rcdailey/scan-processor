@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry scan uploads that failed while the processor was unreachable
+
+[Timer]
+OnCalendar=minutely
+
+[Install]
+WantedBy=timers.target

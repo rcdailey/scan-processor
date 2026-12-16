@@ -1,0 +1,10 @@
+[Unit]
+Description=Upload finished scans to the scan processor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=saned
+ExecStart=/usr/local/bin/scan-upload
+SyslogIdentifier=scan-upload

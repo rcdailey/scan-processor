@@ -29,6 +29,7 @@ RUN apt-get update \
 
 COPY --from=build /app/.venv /app/.venv
 COPY docs/filing-standard.md /app/share/filing-standard.md
+COPY pi /app/share/pi
 
 ARG PI_BUNDLE_VERSION=dev
 # HOME points at /tmp because the root filesystem is read-only in the cluster; Claude Code and

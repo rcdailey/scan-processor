@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Upload each finished scan in the inbox to the processor, oldest first.
+#
+# A PDF is deleted only after the processor confirms it stored the scan (201, or 200 for a scan
+# it already has), so a scan is never lost while the cluster is down; the timer retries every
+# minute. A scan the processor rejects for good (not a PDF, too large, or a different scan
+# under the same name) moves to the failed directory instead of blocking the ones after it.
+#
+# The token is read from upload.env and passed to curl on a file descriptor, so it never
+# appears on a command line.
+set -euo pipefail
+shopt -s nullglob
+
+readonly root=/srv/scans
+# shellcheck source=/dev/null
+source /etc/scan-to-inbox/upload.env # UPLOAD_URL, UPLOAD_TOKEN
+
+for pdf in "$root"/inbox/*.pdf; do
+  id=$(basename "$pdf" .pdf)
+  status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    --connect-timeout 10 --max-time 900 \
+    --header @<(printf 'Authorization: Bearer %s\n' "$UPLOAD_TOKEN") \
+    --header 'Content-Type: application/pdf' \
+    --upload-file "$pdf" "$UPLOAD_URL/$id") || status=000
+  case $status in
+    200 | 201)
+      rm -- "$pdf"
+      echo "uploaded $id ($status)"
+      ;;
+    400 | 409 | 413)
+      mv -- "$pdf" "$root/failed/"
+      echo "processor rejected $id ($status); moved it to $root/failed/"
+      ;;
+    *)
+      echo "upload of $id failed ($status); retrying later"
+      exit 1
+      ;;
+  esac
+done

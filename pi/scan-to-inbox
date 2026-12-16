@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Scan every sheet in the iX500 feeder into one image-only PDF in the inbox.
+#
+# scanbd runs this as user saned when the scanner button is pressed, and stops polling the
+# scanner until this script exits. The Pi only scans and wraps the scanner's own JPEGs
+# losslessly into a PDF; scan-upload then sends each PDF in the inbox to the processor, which
+# does everything else.
+#
+# Scanning uses a fujitsu backend built from source with JPEG enabled (/opt/sane-jpeg) and
+# the scan-jpeg frontend, because Debian's scanimage 1.3.1 cannot save pages of unknown
+# length (--ald) as JPEG. See /usr/local/share/doc/scan-to-inbox/README.md for why, and for
+# when to return to the stock driver.
+#
+# A finished PDF appears in the inbox only through an atomic rename, so the uploader never
+# sees a partial file. If assembly fails, the page images move to the failed directory
+# instead of being deleted.
+set -uo pipefail
+umask 002
+
+readonly root=/srv/scans
+# scanbd names the scanner that was pressed; "fujitsu" opens the first fujitsu scanner.
+readonly device=${SCANBD_DEVICE:-fujitsu}
+export SANE_CONFIG_DIR=/opt/sane-jpeg/etc/sane.d
+
+exec 1> >(logger -t scan-to-inbox) 2>&1
+
+name=$(date +%Y-%m-%d_%H%M%S)
+work=$(mktemp -d "$root/work/$name.XXXX") || exit 1
+chmod 2775 "$work"
+
+# No driver image processing (swcrop, swskip, swdeskew): it runs on the Pi between sheets
+# and makes the feeder pause. Cropping, straightening, and blank-page removal happen
+# downstream. overscan keeps the paper edges visible for that cropping.
+# ald makes the scanner end each page at the sheet's bottom edge. Without it the scanner
+# runs the full page-height for every sheet, which shows as a pause between sheets.
+# page-height 360 is the longest page kept (US legal); longer receipts are cut off.
+# Absolute path: scanbd runs scripts with a PATH that excludes /usr/local/bin.
+/usr/local/bin/scan-jpeg "$device" "$work" \
+  source='ADF Duplex' mode=Color resolution=300 compression=JPEG \
+  page-width=221.121 page-height=360 ald=yes overscan=On buffermode=On prepick=On
+scan_status=$?
+
+pages=("$work"/page-*.jpg)
+if [[ ! -e ${pages[0]} ]]; then
+  echo "no pages scanned (scan-jpeg exit $scan_status)"
+  rm -rf "$work"
+  exit 0
+fi
+echo "scanned ${#pages[@]} pages into $work (scan-jpeg exit $scan_status)"
+
+if img2pdf --output "$work/$name.pdf" "${pages[@]}" &&
+  mv "$work/$name.pdf" "$root/inbox/$name.pdf"; then
+  rm -rf "$work"
+  echo "delivered $root/inbox/$name.pdf"
+else
+  mv "$work" "$root/failed/"
+  echo "assembly failed; pages kept in $root/failed/"
+fi

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Install the Pi side of the scan processor. Installed as /usr/local/sbin/scan-pi-install.
+#
+# The processor runs this over SSH as the scan-deploy user, whose key may only run it through
+# sudo with one of two arguments:
+#
+#   version  prints the installed bundle version, or "none"
+#   install  reads a tar from stdin and installs it; the tar holds this directory's files plus
+#            upload.env (the processor's address and token) and version
+#
+# The version is written last, so an interrupted install is retried. Files are replaced by
+# rename, so a running scan or upload keeps the old copy until it finishes.
+set -euo pipefail
+
+readonly etc=/etc/scan-to-inbox
+
+install_file() { # mode owner source target
+  local tmp
+  tmp=$(mktemp "$(dirname "$4")/.install.XXXXXX")
+  install -m "$1" -o "${2%:*}" -g "${2#*:}" "$3" "$tmp"
+  mv -f "$tmp" "$4"
+}
+
+install_bundle() {
+  local bundle
+  bundle=$(mktemp -d)
+  trap 'rm -rf "$bundle"' EXIT
+  tar -x --no-same-owner -C "$bundle" -f -
+
+  local required=(scan-to-inbox scan-upload install README.md upload.env version
+    systemd/scan-upload.service systemd/scan-upload.path systemd/scan-upload.timer)
+  for file in "${required[@]}"; do
+    [[ -f $bundle/$file ]] || {
+      echo "bundle is missing $file" >&2
+      exit 1
+    }
+  done
+
+  install -d -m 0755 "$etc" /usr/local/share/doc/scan-to-inbox
+  install_file 0755 root:root "$bundle/scan-to-inbox" /usr/local/bin/scan-to-inbox
+  install_file 0755 root:root "$bundle/scan-upload" /usr/local/bin/scan-upload
+  install_file 0640 root:saned "$bundle/upload.env" "$etc/upload.env"
+  install_file 0644 root:root "$bundle/README.md" /usr/local/share/doc/scan-to-inbox/README.md
+  for unit in scan-upload.service scan-upload.path scan-upload.timer; do
+    install_file 0644 root:root "$bundle/systemd/$unit" "/etc/systemd/system/$unit"
+  done
+  install_file 0755 root:root "$bundle/install" /usr/local/sbin/scan-pi-install
+
+  systemctl daemon-reload
+  systemctl enable --now scan-upload.path scan-upload.timer
+  install_file 0644 root:root "$bundle/version" "$etc/version"
+  echo "installed $(cat "$etc/version")"
+}
+
+case "${1:-}" in
+  version) cat "$etc/version" 2>/dev/null || echo none ;;
+  install) install_bundle ;;
+  *)
+    echo "usage: scan-pi-install version|install" >&2
+    exit 2
+    ;;
+esac
