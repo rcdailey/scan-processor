@@ -1,8 +1,8 @@
 # Filing standard
 
-This standard says where a document goes in the documents tree and what it is named. An agent
-filing documents without a person present must be able to apply it using only the document and the
-current contents of the tree. Everything already in the tree follows it.
+This standard says where a document goes in the documents tree and what it is named. An agent filing
+documents without a person present must be able to apply it using only the document and the current
+contents of the tree. Everything already in the tree follows it.
 
 A document is a record of the household: a bill, statement, letter, form, report, contract, notice,
 certificate, or similar paper or electronic record. Scans are filed as PDF with a text layer.
@@ -13,8 +13,8 @@ certificate, or similar paper or electronic record. Scans are filed as PDF with 
 - Area: one of the fixed top-level folders listed below.
 - Subject folder: a folder inside an area for one person, pet, property, vehicle, coverage type, or
   tax year.
-- Matter: a folder for one purchase, claim, dispute, project, meeting, case, or other event that
-  has several documents.
+- Matter: a folder for one purchase, claim, dispute, project, meeting, case, or other event that has
+  several documents.
 - Loose file: a document filed directly in an area or subject folder, outside any matter.
 
 ## Shape of the tree
@@ -33,24 +33,26 @@ A path has at most three folders: area, subject, matter. Matters never contain o
 
 ## Areas
 
-The areas are fixed. A filing agent never creates, renames, or removes an area.
+The areas are fixed. A filing agent never renames or removes an area, and never creates a top-level
+folder that is not in this table. When a listed area has no folder yet, such as an emptied `Unfiled`
+that someone deleted, the agent creates it the first time it files a document there.
 
 Check the areas in this order and use the first one that fits. The order settles documents that fit
 more than one area.
 
-| Order | Area | What belongs there | Subject folders |
-| --- | --- | --- | --- |
-| 1 | Legal | Disputes, whether or not they reached a court (see [Disputes](#disputes)); court cases, lawsuits, traffic and other citations, police and juvenile justice matters, and attorney engagements for those; wills, trusts, powers of attorney, and guardianship. | None |
-| 2 | Taxes | Income tax returns and the forms that support them: W-2, 1099, 1098, W-4, pay stubs, tax notices, and estimated payments. | One per tax year, named `YYYY` |
-| 3 | Insurance | Policies, quotes, applications, declarations, renewals, insurance cards, and claims for property, vehicle, life, and other coverage. Health insurance policies and cards go here too. | One per coverage type, such as `Auto`, `Home`, `Health`, `Life` |
-| 4 | School | Records from a school or district, and documents made for one: enrollment, report cards, special education meetings and plans, school evaluations, discipline, attendance, and notes from doctors or others written for the school. | One per student |
-| 5 | Health | Medical, dental, vision, mental health, therapy, and pharmacy records; evaluations by private clinicians; medical bills, receipts, and payment plans; health insurance claims and explanations of benefits for a person's care. | One per person |
-| 6 | Pets | Adoption, registration, veterinary, vaccination, boarding, and pet bills. | One per pet |
-| 7 | Vehicles | Purchase, financing, title, registration, inspection, maintenance, repairs, warranties, and sale of a vehicle. | One per vehicle |
-| 8 | Home | Purchase, sale, refinancing, mortgage, lease, HOA, property tax, utilities, home services, repairs, and projects for a residence; household goods (furniture, appliances, electronics) and their receipts, manuals, warranties, and repairs. | One per residence |
-| 9 | Money | Bank and credit card accounts, loans not tied to a vehicle or residence, investments, retirement plans, education savings, and employer benefit notices about them. | None |
-| 10 | Identity | Birth, marriage, and death certificates; Social Security cards; passports, ID cards, and driver licenses or permits; citizenship records; voter registration, census, and jury service. | One per person |
-| 11 | Unfiled | Documents with no clear home. See [Documents with no clear home](#documents-with-no-clear-home). | None |
+| Order | Area      | What belongs there                                                                                                                                                                                                                                           | Subject folders                                                 |
+| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| 1     | Legal     | Disputes, whether or not they reached a court (see [Disputes](#disputes)); court cases, lawsuits, traffic and other citations, police and juvenile justice matters, and attorney engagements for those; wills, trusts, powers of attorney, and guardianship. | None                                                            |
+| 2     | Taxes     | Income tax returns and the forms that support them: W-2, 1099, 1098, W-4, pay stubs, tax notices, and estimated payments.                                                                                                                                    | One per tax year, named `YYYY`                                  |
+| 3     | Insurance | Policies, quotes, applications, declarations, renewals, insurance cards, and claims for property, vehicle, life, and other coverage. Health insurance policies and cards go here too.                                                                        | One per coverage type, such as `Auto`, `Home`, `Health`, `Life` |
+| 4     | School    | Records from a school or district, and documents made for one: enrollment, report cards, special education meetings and plans, school evaluations, discipline, attendance, and notes from doctors or others written for the school.                          | One per student                                                 |
+| 5     | Health    | Medical, dental, vision, mental health, therapy, and pharmacy records; evaluations by private clinicians; medical bills, receipts, and payment plans; health insurance claims and explanations of benefits for a person's care.                              | One per person                                                  |
+| 6     | Pets      | Adoption, registration, veterinary, vaccination, boarding, and pet bills.                                                                                                                                                                                    | One per pet                                                     |
+| 7     | Vehicles  | Purchase, financing, title, registration, inspection, maintenance, repairs, warranties, and sale of a vehicle.                                                                                                                                               | One per vehicle                                                 |
+| 8     | Home      | Purchase, sale, refinancing, mortgage, lease, HOA, property tax, utilities, home services, repairs, and projects for a residence; household goods (furniture, appliances, electronics) and their receipts, manuals, warranties, and repairs.                 | One per residence                                               |
+| 9     | Money     | Bank and credit card accounts, loans not tied to a vehicle or residence, investments, retirement plans, education savings, and employer benefit notices about them.                                                                                          | None                                                            |
+| 10    | Identity  | Birth, marriage, and death certificates; Social Security cards; passports, ID cards, and driver licenses or permits; citizenship records; voter registration, census, and jury service.                                                                      | One per person                                                  |
+| 11    | Unfiled   | Documents with no clear home. See [Documents with no clear home](#documents-with-no-clear-home).                                                                                                                                                             | None                                                            |
 
 Rules that apply across areas:
 
@@ -59,8 +61,8 @@ Rules that apply across areas:
 - A claim against an insurer, other than a health claim, goes in Insurance, unless it becomes a
   dispute.
 - An attorney's review of a purchase or contract stays with that purchase.
-- An evaluation goes by who performed it: a school district evaluation goes in School, and a
-  private clinician's evaluation goes in Health, even when it was done for school.
+- An evaluation goes by who performed it: a school district evaluation goes in School, and a private
+  clinician's evaluation goes in Health, even when it was done for school.
 
 ## Disputes
 
@@ -82,6 +84,10 @@ lawsuit, or attorney letter about a disagreement.
   dispute gets a separate matter in Legal.
 - A routine insurance claim, a returned item, or a corrected bill without a disagreement is not a
   dispute.
+
+A dispute is open unless the newest document in its matter ends it: a ruling, judgment, dismissal,
+settlement, refund, withdrawn charge, or letter closing the case. A dispute with no closing document
+is open, however old it is. Only open disputes receive copies of new evidence.
 
 ## Subject folders
 
@@ -133,24 +139,24 @@ about more than one subject or the area has no subject folders.
 
 Apply these steps in order and stop at the first that settles the folder.
 
-1. Choose the area from the [Areas](#areas) table.
+1. Choose the area from the [Areas](#areas) table. If its folder is missing, create it.
 2. If the area uses subject folders and the document is about one subject, use that subject's
    folder. Create the subject folder only if no folder for that subject exists in the area and the
    document names the subject plainly (a person's full name, a pet's name, a vehicle's year, make,
    and model, or a residence's address). If the subject is unclear, use Unfiled.
 3. If an existing matter in that folder is about the same event (same claim or case number, same
    meeting, same purchase, same counterparty and topic), file the document in it.
-4. If the document starts an event that meets the rule in [Matters](#matters), create the matter
-   and file the document in it.
+4. If the document starts an event that meets the rule in [Matters](#matters), create the matter and
+   file the document in it.
 5. Otherwise, file it as a loose file.
 
 After filing, if the document is evidence for an open dispute in Legal (same other party, charge,
 claim number, or purchase), put a copy in that dispute's matter.
 
-A filing agent creates only subject folders and matters, and only through these steps. It never
-creates folders inside a matter, renames or moves existing folders, or moves files that are already
-filed. When a new matter should include loose files that are already filed, the agent leaves them
-in place and reports them.
+A filing agent creates only missing areas, subject folders, and matters, and only through these
+steps. It never creates folders inside a matter, renames or moves existing folders, or moves files
+that are already filed. When a new matter should include loose files that are already filed, the
+agent leaves them in place and reports them.
 
 ## File names
 
@@ -176,12 +182,12 @@ software that produced the document, unless no other date exists.
 
 Write the date as precisely as the document supports:
 
-| The document shows | Prefix |
-| --- | --- |
-| A full date | `YYYY-MM-DD` |
-| A month and year only | `YYYY-MM` |
-| A year only | `YYYY` |
-| No date | No prefix. The name starts with the source. |
+| The document shows    | Prefix                                      |
+| --------------------- | ------------------------------------------- |
+| A full date           | `YYYY-MM-DD`                                |
+| A month and year only | `YYYY-MM`                                   |
+| A year only           | `YYYY`                                      |
+| No date               | No prefix. The name starts with the source. |
 
 Never guess a missing day or month. An undated document sorts after the dated ones in its folder.
 
@@ -195,8 +201,8 @@ member who wrote it.
 ### Description
 
 The description says what the document is in a few words: `Water Bill`, `Lab Results`,
-`Purchase Agreement`, `Explanation of Benefits`. Add detail only when it tells documents in the
-same folder apart:
+`Purchase Agreement`, `Explanation of Benefits`. Add detail only when it tells documents in the same
+folder apart:
 
 - the person's or subject's name, for a loose file in an area folder;
 - a covered period that differs from the document date, such as `Tax Year 2024` or
@@ -210,7 +216,23 @@ same folder apart:
 - Use letters, digits, spaces, and `- & ' , ( ) .` only. Don't use `/ \ : * ? " < > |`.
 - Use single spaces and no leading or trailing spaces.
 - Use a lowercase extension. Scans are `.pdf`.
-- If the name is already taken in the folder, add ` (2)`, ` (3)`, and so on before the extension.
+- If the name is already taken in the folder, add a space and `(2)`, `(3)`, and so on before the
+  extension.
+
+## Duplicates
+
+The tree holds one copy of each document. A duplicate is:
+
+- a whole document that is already filed anywhere in the tree, matched by its content rather than
+  its file: a paper copy of a document saved electronically, a rescan, or a compressed or
+  "optimized" copy of the same file;
+- a page that appears twice in a row because the same sheet was scanned twice.
+
+A page that only repeats standard wording found in other documents, such as the terms page of a
+monthly statement, is part of its document and is not a duplicate. A later version of a document,
+such as a corrected bill or a signed copy of an unsigned form, is a new document, not a duplicate.
+
+The one exception is the copies in a dispute's matter described in [Disputes](#disputes).
 
 ## Documents with no clear home
 
@@ -228,9 +250,7 @@ Never guess an area or subject to avoid Unfiled. A person sorts Unfiled by hand.
 - Software, scripts, configuration, caches, and data exports.
 - Audio and video recordings, and photos that are not pictures of a document.
 - Reference material not about the household, such as books, recipes, and published standards.
-- Duplicates: a second copy of a document already filed, including compressed or "optimized"
-  copies of the same file. The one exception is the copies in a dispute's matter described in
-  [Disputes](#disputes).
+- Duplicates, as defined in [Duplicates](#duplicates).
 - Blank pages, scanner separator sheets, and advertising inserts.
 
 A filing agent does not file these. It leaves them where it found them and reports them.
