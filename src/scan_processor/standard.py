@@ -28,6 +28,8 @@ TAX_YEAR = re.compile(r"^\d{4}$")
 
 ALLOWED_NAME_CHARS = re.compile(r"^[A-Za-z0-9 \-&',().]+$")
 DATE_PREFIX = re.compile(r"^(?P<y>\d{4})(-(?P<m>\d{2})(-(?P<d>\d{2}))?)? ")
+# Dates in other forms at the start of a name, such as 03-15-2024, 3.15.24, or 20240315.
+OTHER_DATE_PREFIX = re.compile(r"^(\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{8}|\d{4}[./]\d{1,2})\b")
 COLLISION_SUFFIX = re.compile(r" \((?P<n>\d+)\)$")
 
 
@@ -49,6 +51,8 @@ def name_problem(name: str) -> str | None:
     if stem != stem.strip() or "  " in stem:
         return "the name has leading, trailing, or double spaces"
 
+    if OTHER_DATE_PREFIX.match(stem):
+        return "the date must be written YYYY-MM-DD, YYYY-MM, or YYYY"
     rest = stem
     if prefix := DATE_PREFIX.match(stem):
         if (problem := _date_problem(prefix)) is not None:
