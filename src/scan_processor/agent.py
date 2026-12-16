@@ -9,7 +9,6 @@ filed.
 
 import json
 import logging
-import os
 from dataclasses import asdict
 from datetime import date
 from http import HTTPStatus
@@ -30,6 +29,7 @@ from claude_agent_sdk.types import EffortLevel, HookContext, HookInput, HookJSON
 from scan_processor.index import DocumentIndex
 from scan_processor.pages import PreparedBatch
 from scan_processor.plan import PROPOSAL_SCHEMA
+from scan_processor.settings import share_dir
 from scan_processor.standard import AREAS, is_matter
 
 log = logging.getLogger(__name__)
@@ -52,13 +52,7 @@ class AgentFailed(Exception):
 
 
 def standard_text() -> str:
-    share = os.environ.get("SCAN_PROCESSOR_SHARE")
-    path = (
-        Path(share) / "filing-standard.md"
-        if share
-        else Path(__file__).parents[2] / "docs" / "filing-standard.md"
-    )
-    return path.read_text()
+    return (share_dir() / "docs" / "filing-standard.md").read_text()
 
 
 def system_prompt() -> str:

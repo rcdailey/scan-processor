@@ -28,7 +28,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/.venv /app/.venv
-COPY docs/filing-standard.md /app/share/filing-standard.md
+COPY docs/filing-standard.md /app/share/docs/filing-standard.md
 COPY pi /app/share/pi
 
 ARG PI_BUNDLE_VERSION=dev

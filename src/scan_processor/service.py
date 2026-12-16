@@ -21,9 +21,10 @@ from scan_processor.filer import Filer
 from scan_processor.index import DocumentIndex
 from scan_processor.mirror import Mirror
 from scan_processor.pages import PreparedBatch
+from scan_processor.pi_deploy import PiDeployer
 from scan_processor.pipeline import Worker
 from scan_processor.report import Mailer
-from scan_processor.settings import Settings
+from scan_processor.settings import Settings, share_dir
 
 log = logging.getLogger(__name__)
 
@@ -131,5 +132,6 @@ def run(settings: Settings, host: str, port: int) -> None:
         await mirror.wait_fresh()
         await index.refresh()
 
-    app = create_app(intake, [mirror.run, build_index, worker.run])
+    pi = PiDeployer(settings, share_dir() / "pi")
+    app = create_app(intake, [mirror.run, build_index, worker.run, pi.run])
     uvicorn.run(app, host=host, port=port, log_level="info")

@@ -13,6 +13,16 @@ from typing import cast, get_args
 from claude_agent_sdk.types import EffortLevel
 
 
+def share_dir() -> Path:
+    """Files shipped beside the code: the filing standard and the Pi scripts.
+
+    The image sets `SCAN_PROCESSOR_SHARE`; in a checkout they are read from the repository.
+    """
+    if share := os.environ.get("SCAN_PROCESSOR_SHARE"):
+        return Path(share)
+    return Path(__file__).parents[2]
+
+
 class SettingsError(Exception):
     """A required environment variable is missing or invalid."""
 
