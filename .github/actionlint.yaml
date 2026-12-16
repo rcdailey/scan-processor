@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/ci.yaml:
+    ignore:
+      # GitHub's `$/` same-repository action syntax, which actionlint 1.7.12 does not know yet.
+      - 'specifying action "\$/\.github/actions/[^"]+" in invalid format'

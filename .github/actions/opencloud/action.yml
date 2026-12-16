@@ -1,0 +1,17 @@
+name: OpenCloud test server
+description: Starts a throwaway OpenCloud server over plain HTTP and waits until it answers.
+inputs:
+  image:
+    description: OpenCloud image to run
+    required: true
+outputs:
+  url:
+    description: Base URL of the server
+    value: http://localhost:9200
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: ${{ github.action_path }}/start.sh
