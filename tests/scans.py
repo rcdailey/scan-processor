@@ -1,0 +1,71 @@
+"""Generated scans that mimic the scanner's output, free of any real document.
+
+Each generated side is a letter-size sheet at 300 dpi on a wider gray background, as the scanner
+delivers with overscan on.
+"""
+
+from io import BytesIO
+from pathlib import Path
+
+import img2pdf
+from PIL import Image, ImageDraw, ImageFont
+
+PAPER = (2550, 3300)
+SCAN_WIDTH = 2608
+BACKGROUND = 212
+
+LETTER = [
+    "Riverside Water Utility",
+    "Statement date March 15 2024",
+    "Account summary for service at the address on file",
+    "Previous balance 41.20 paid in full, thank you",
+    "Current charges for water service 38.75",
+    "Current charges for wastewater service 22.10",
+    "Total amount due 60.85 by April 5 2024",
+    "Questions about this statement can be answered",
+    "by the customer service office on weekdays",
+]
+RECEIPT = [
+    "Corner Hardware Store",
+    "Receipt for purchase on June 2 2024",
+    "Garden hose fifty feet 29.99",
+    "Brass nozzle 8.49",
+    "Sales tax 3.18",
+    "Total paid by card 41.66",
+    "Returns accepted within thirty days with this receipt",
+    "Thank you for shopping with your neighborhood store",
+]
+
+
+def side(lines: list[str] | None, *, skew: float = 0, upside_down: bool = False) -> Image.Image:
+    paper = Image.new("L", PAPER, 243)
+    if lines:
+        draw = ImageDraw.Draw(paper)
+        font = ImageFont.load_default(size=56)
+        for row, line in enumerate(lines):
+            draw.text((220, 260 + row * 110), line, fill=20, font=font)
+    if upside_down:
+        paper = paper.rotate(180)
+    if skew:
+        paper = paper.rotate(skew, expand=True, fillcolor=BACKGROUND)
+    scan = Image.new("L", (max(SCAN_WIDTH, paper.width + 40), paper.height), BACKGROUND)
+    scan.paste(paper, ((scan.width - paper.width) // 2, 0))
+    return scan.convert("RGB")
+
+
+def show_through(lines: list[str]) -> Image.Image:
+    """A blank back side with the front's print faintly visible through the paper."""
+    faint = side(lines).convert("L").point(lambda v: 243 - (243 - v) // 12)
+    return faint.transpose(Image.Transpose.FLIP_LEFT_RIGHT).convert("RGB")
+
+
+def scan_pdf(path: Path, sides: list[Image.Image]) -> Path:
+    """An image-only PDF of `sides`, like the Pi uploads."""
+    images = []
+    for image in sides:
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=90, dpi=(300, 300))
+        images.append(buffer.getvalue())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(img2pdf.convert(images))
+    return path
