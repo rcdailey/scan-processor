@@ -8,6 +8,9 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast, get_args
+
+from claude_agent_sdk.types import EffortLevel
 
 
 class SettingsError(Exception):
@@ -22,7 +25,7 @@ class Settings:
     opencloud_user: str
     opencloud_app_token: str
     claude_model: str
-    claude_effort: str
+    claude_effort: EffortLevel
     smtp_host: str
     smtp_port: int
     report_from: str
@@ -95,6 +98,10 @@ def load(env: Mapping[str, str] = os.environ) -> Settings:
     except ValueError as error:
         raise SettingsError("SMTP_PORT must be a number") from error
 
+    effort = get("CLAUDE_EFFORT")
+    if effort not in get_args(EffortLevel):
+        raise SettingsError(f"CLAUDE_EFFORT must be one of {', '.join(get_args(EffortLevel))}")
+
     return Settings(
         upload_token=env["UPLOAD_TOKEN"],
         opencloud_url=env["OPENCLOUD_URL"],
@@ -102,7 +109,7 @@ def load(env: Mapping[str, str] = os.environ) -> Settings:
         opencloud_user=env["OPENCLOUD_USER"],
         opencloud_app_token=env["OPENCLOUD_APP_TOKEN"],
         claude_model=get("CLAUDE_MODEL"),
-        claude_effort=get("CLAUDE_EFFORT"),
+        claude_effort=cast(EffortLevel, effort),
         smtp_host=get("SMTP_HOST"),
         smtp_port=smtp_port,
         report_from=env["REPORT_FROM"],
