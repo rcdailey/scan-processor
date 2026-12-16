@@ -1,0 +1,47 @@
+# scan-processor
+
+Turns each batch from a document scanner into straightened, searchable PDFs, splits the batch into
+documents, names and files each one in an [OpenCloud][opencloud] space by the
+[filing standard][standard], and emails a report.
+
+A Raspberry Pi attached to the scanner uploads each batch to this service. The service cleans and
+reads the pages with plain code, asks Claude (through the Claude Agent SDK) to decide where each
+document splits, what it is called, and where it goes, checks those choices against the standard,
+and uploads the results through WebDAV. It keeps a one-way copy of the space on its own disk to
+choose folders and find duplicates. Terms are defined in the [glossary][glossary].
+
+## Settings
+
+All settings come from environment variables. Personal values live only there.
+
+| Variable                  | Purpose                                                               |
+| ------------------------- | --------------------------------------------------------------------- |
+| `UPLOAD_TOKEN`            | Bearer token the Pi sends with each upload                            |
+| `OPENCLOUD_URL`           | OpenCloud base URL                                                    |
+| `OPENCLOUD_SPACE_ID`      | ID of the space documents are filed in                                |
+| `OPENCLOUD_USER`          | OpenCloud account the processor uses                                  |
+| `OPENCLOUD_APP_TOKEN`     | App token for that account                                            |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Token from `claude setup-token`                                       |
+| `CLAUDE_MODEL`            | Model; default `claude-opus-5-5`                                      |
+| `CLAUDE_EFFORT`           | Reasoning effort; default `high`                                      |
+| `SMTP_HOST`, `SMTP_PORT`  | Mail relay; default `smtp-relay.network:587`, no authentication       |
+| `REPORT_FROM`             | Sender of batch reports                                               |
+| `REPORT_TO`               | Recipient of batch reports                                            |
+| `PI_SSH_HOST`             | The scanner Pi                                                        |
+| `PI_SSH_USER`             | Login on the Pi limited to the install command; default `scan-deploy` |
+| `PI_SSH_KEY`              | Private SSH key for that login                                        |
+| `PI_UPLOAD_URL`           | Upload URL the Pi is configured with                                  |
+| `DATA_DIR`                | Persistent data; default `/data`                                      |
+
+## Development
+
+```sh
+uv sync
+uv run ruff check && uv run ruff format --check
+uv run mypy
+uv run pytest
+```
+
+[opencloud]: https://opencloud.eu
+[standard]: docs/filing-standard.md
+[glossary]: GLOSSARY.md

@@ -1,0 +1,56 @@
+[project]
+name = "scan-processor"
+version = "0.1.0"
+description = "Turns scanned batches into named, filed, searchable PDFs in OpenCloud"
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "claude-agent-sdk>=0.2.197",
+    "httpx>=0.29.0",
+    "httpx-sse>=0.4.3",
+    "numpy>=2.5.5",
+    "ocrmypdf>=17.15.1",
+    "opencv-python-headless>=5.1.0.95",
+    "pillow>=13.0.0",
+    "pypdfium2>=5.15.2",
+    "starlette>=1.10.0",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+scan-processor = "scan_processor.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.16,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "PTH", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+packages = ["scan_processor"]
+
+[[tool.mypy.overrides]]
+module = ["ocrmypdf.*", "cv2.*", "pypdfium2.*"]
+ignore_missing_imports = true
+
+[tool.pytest]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["opencloud: needs a running OpenCloud test server (OPENCLOUD_TEST_URL)"]
