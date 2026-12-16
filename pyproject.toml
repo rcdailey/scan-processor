@@ -46,7 +46,7 @@ strict = true
 packages = ["scan_processor"]
 
 [[tool.mypy.overrides]]
-module = ["ocrmypdf.*", "cv2.*", "pypdfium2.*"]
+module = ["img2pdf", "pypdfium2"]
 ignore_missing_imports = true
 
 [tool.pytest]

@@ -35,6 +35,8 @@ All settings come from environment variables. Personal values live only there.
 
 ## Development
 
+Page tests need Tesseract with the English (`eng`) and orientation (`osd`) data, and Ghostscript.
+
 ```sh
 uv sync
 uv run ruff check && uv run ruff format --check
