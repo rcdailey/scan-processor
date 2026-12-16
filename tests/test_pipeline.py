@@ -1,0 +1,147 @@
+"""A batch goes from upload to report, waits out usage limits, and fails loudly otherwise.
+
+Claude and OpenCloud are replaced here: their adapters have their own tests, and these tests
+cover the worker's order of steps, waiting, and reporting. Needs Tesseract like the page tests.
+"""
+
+import asyncio
+import time
+from collections.abc import Callable
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any
+
+import pytest
+from scans import LETTER, RECEIPT, scan_pdf, side
+
+from scan_processor import pipeline
+from scan_processor.agent import AgentFailed, UsageLimited
+from scan_processor.batches import BatchState, BatchStore, State
+from scan_processor.index import DocumentIndex
+from scan_processor.pages import PreparedBatch
+from scan_processor.plan import FilingPlan
+
+BATCH = "2026-12-10_182400"
+
+
+class FreshMirror:
+    async def wait_fresh(self) -> None:
+        return None
+
+
+class RecordingFiler:
+    def __init__(self) -> None:
+        self.filed: list[str] = []
+
+    async def file(
+        self,
+        plan: FilingPlan,
+        files: list[Path],
+        state: BatchState,
+        save: Callable[[BatchState], None],
+    ) -> None:
+        self.filed += [d.path for d in plan.documents]
+
+
+def proposal() -> dict[str, Any]:
+    return {
+        "documents": [
+            {
+                "pages": [1],
+                "folder": "Home/120 Oak St",
+                "name": "2024-03-15 Riverside Water - Water Bill.pdf",
+                "dispute_copies": [],
+                "decisions": ["used the statement date"],
+            },
+            {
+                "pages": [2],
+                "folder": "Home",
+                "name": "2024-06-02 Corner Hardware - Receipt.pdf",
+                "dispute_copies": [],
+                "decisions": [],
+            },
+        ],
+        "dropped": [],
+    }
+
+
+async def run_batch(
+    tmp_path: Path, answers: list[dict[str, Any] | Exception]
+) -> tuple[BatchStore, list[EmailMessage], RecordingFiler]:
+    mirror_dir = tmp_path / "documents"
+    (mirror_dir / "Home" / "120 Oak St").mkdir(parents=True)
+    store = BatchStore(tmp_path / "batches")
+    scan = scan_pdf(tmp_path / "scan.pdf", [side(LETTER), side(None), side(RECEIPT), side(None)])
+
+    async def body():  # type: ignore[no-untyped-def]
+        yield scan.read_bytes()
+
+    await store.receive(BATCH, body())
+
+    async def propose(batch: PreparedBatch, work: Path, feedback: str | None) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    sent: list[EmailMessage] = []
+    filer = RecordingFiler()
+    worker = pipeline.Worker(
+        store,
+        FreshMirror(),
+        mirror_dir,
+        DocumentIndex(mirror_dir, tmp_path / "index"),
+        propose,
+        filer,
+        sent.append,
+        asyncio.Event(),
+    )
+    state = store.load(BATCH)
+    assert state is not None
+    await worker.process(state)
+    return store, sent, filer
+
+
+async def test_a_batch_is_filed_and_reported_after_waiting_out_the_usage_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "RESET_MARGIN", 0)
+    store, sent, filer = await run_batch(tmp_path, [UsageLimited(time.time()), proposal()])
+
+    assert filer.filed == [
+        "Home/120 Oak St/2024-03-15 Riverside Water - Water Bill.pdf",
+        "Home/2024-06-02 Corner Hardware - Receipt.pdf",
+    ]
+    [message] = sent
+    assert message["Subject"] == "Scan filed: 2 documents"
+    body = message.get_content()
+    assert "Decision: used the statement date" in body
+    assert "sheet 1 back: blank" in body
+    assert "Claude usage limit reached" in body
+    state = store.load(BATCH)
+    assert state is not None
+    assert state.state is State.REPORTED
+
+
+async def test_a_batch_the_agent_cannot_plan_needs_attention(tmp_path: Path) -> None:
+    store, sent, filer = await run_batch(tmp_path, [AgentFailed("no proposal")])
+
+    assert filer.filed == []
+    [message] = sent
+    assert message["Subject"].startswith("Scan needs attention: AgentFailed")
+    state = store.load(BATCH)
+    assert state is not None
+    assert state.state is State.FAILED
+    assert state.failed_in is State.PREPARED
+    assert store.scan_path(BATCH).exists()
+
+
+async def test_a_second_invalid_proposal_fails_the_batch(tmp_path: Path) -> None:
+    incomplete = {"documents": [proposal()["documents"][0]], "dropped": []}
+    store, sent, _ = await run_batch(tmp_path, [incomplete, incomplete])
+
+    [message] = sent
+    assert "PlanError" in message["Subject"]
+    state = store.load(BATCH)
+    assert state is not None
+    assert state.state is State.FAILED
