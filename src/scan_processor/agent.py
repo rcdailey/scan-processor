@@ -152,6 +152,7 @@ async def propose(
     index: DocumentIndex,
     model: str,
     effort: EffortLevel,
+    oauth_token: str,
     feedback: str | None = None,
 ) -> dict[str, Any]:
     """Run the agent once and return its proposal; raises UsageLimited or AgentFailed."""
@@ -159,6 +160,7 @@ async def propose(
     options = ClaudeAgentOptions(
         model=model,
         effort=effort,
+        env={"CLAUDE_CODE_OAUTH_TOKEN": oauth_token},
         system_prompt=system_prompt(),
         tools=TOOLS,
         allowed_tools=TOOLS,

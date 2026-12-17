@@ -120,6 +120,7 @@ def run(settings: Settings, host: str, port: int) -> None:
             index,
             settings.claude_model,
             settings.claude_effort,
+            settings.claude_oauth_token,
             feedback,
         )
 

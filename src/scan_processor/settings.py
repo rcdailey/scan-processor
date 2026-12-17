@@ -34,6 +34,7 @@ class Settings:
     opencloud_space_id: str
     opencloud_user: str
     opencloud_app_token: str
+    claude_oauth_token: str
     claude_model: str
     claude_effort: EffortLevel
     smtp_host: str
@@ -77,6 +78,7 @@ _REQUIRED = (
     "PI_SSH_HOST",
     "PI_SSH_KEY",
     "PI_UPLOAD_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
 )
 
 _DEFAULTS = {
@@ -93,10 +95,11 @@ _DEFAULTS = {
 def load(env: Mapping[str, str] = os.environ) -> Settings:
     """Read settings, naming every missing variable at once.
 
-    `CLAUDE_CODE_OAUTH_TOKEN` is required too, but the Claude Code subprocess reads it from the
-    environment directly, so it is only checked for presence here.
+    Values are stripped: secrets copied into a secret store often pick up a trailing newline,
+    which would otherwise end up inside a password.
     """
-    missing = [name for name in (*_REQUIRED, "CLAUDE_CODE_OAUTH_TOKEN") if not env.get(name)]
+    env = {name: value.strip() for name, value in env.items()}
+    missing = [name for name in _REQUIRED if not env.get(name)]
     if missing:
         raise SettingsError(f"missing environment variables: {', '.join(missing)}")
 
@@ -118,6 +121,7 @@ def load(env: Mapping[str, str] = os.environ) -> Settings:
         opencloud_space_id=env["OPENCLOUD_SPACE_ID"],
         opencloud_user=env["OPENCLOUD_USER"],
         opencloud_app_token=env["OPENCLOUD_APP_TOKEN"],
+        claude_oauth_token=env["CLAUDE_CODE_OAUTH_TOKEN"],
         claude_model=get("CLAUDE_MODEL"),
         claude_effort=cast(EffortLevel, effort),
         smtp_host=get("SMTP_HOST"),

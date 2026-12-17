@@ -23,6 +23,12 @@ def test_missing_variables_are_all_named() -> None:
         settings.load(env)
 
 
+def test_a_trailing_newline_from_the_secret_store_is_not_part_of_a_value() -> None:
+    value = "two words"
+    loaded = settings.load({**FULL, "OPENCLOUD_APP_TOKEN": f"{value}\n"})
+    assert loaded.opencloud_app_token == value
+
+
 def test_defaults_fill_optional_values() -> None:
     loaded = settings.load(FULL)
     assert loaded.claude_model == "claude-opus-5-5"

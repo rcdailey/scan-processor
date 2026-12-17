@@ -18,6 +18,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # OCR libraries log every page and font subset at INFO, which buries the processor's own log.
+    for noisy in ("ocrmypdf", "fontTools", "pikepdf", "PIL", "img2pdf", "httpx"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     try:
         settings = settings_module.load()

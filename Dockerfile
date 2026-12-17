@@ -25,7 +25,8 @@ RUN apt-get update \
     && rm /tmp/rclone.zip \
     && apt-get purge --yes curl unzip \
     && apt-get autoremove --yes \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1000 --user-group --no-create-home --home-dir /tmp app
 
 COPY --from=build /app/.venv /app/.venv
 COPY docs/filing-standard.md /app/share/docs/filing-standard.md
@@ -39,6 +40,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     SCAN_PROCESSOR_SHARE=/app/share \
     PI_BUNDLE_VERSION=${PI_BUNDLE_VERSION}
 
+# The ssh client refuses to run for a user ID without an account entry, hence the named user.
 USER 1000:1000
 EXPOSE 8080
 ENTRYPOINT ["scan-processor"]
