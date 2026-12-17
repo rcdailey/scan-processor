@@ -7,13 +7,18 @@ from pathlib import Path
 import pytest
 from conftest import SharedSpace
 
+from scan_processor import mirror as mirror_module
 from scan_processor.mirror import Mirror
 
 pytestmark = pytest.mark.opencloud
 
 
 @pytest.fixture
-async def mirror(opencloud: SharedSpace, tmp_path: Path) -> AsyncIterator[Mirror]:
+async def mirror(
+    opencloud: SharedSpace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Mirror]:
+    # The production pause gathers a burst of events into one sync; tests make single changes.
+    monkeypatch.setattr(mirror_module, "DEBOUNCE_SECONDS", 0.1)
     running = Mirror(
         opencloud.url, opencloud.space_id, opencloud.user, opencloud.app_token, tmp_path / "docs"
     )

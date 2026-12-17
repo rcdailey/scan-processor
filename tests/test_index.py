@@ -1,9 +1,12 @@
-"""Duplicate candidates come from every filed document, including ones without a text layer."""
+"""Duplicate candidates come from every filed document, including ones without a text layer.
+
+Only the first test needs OCR: it files an image-only scan. The others file PDFs with real text.
+"""
 
 import shutil
 from pathlib import Path
 
-from scans import LETTER, RECEIPT, scan_pdf, side
+from scans import LETTER, RECEIPT, scan_pdf, side, text_pdf
 
 from scan_processor.index import DocumentIndex
 
@@ -11,12 +14,12 @@ LETTER_TEXT = "\n".join(LETTER)
 
 
 def filed(mirror: Path, relative: str, lines: list[str]) -> None:
-    scan_pdf(mirror / relative, [side(lines)])
+    text_pdf(mirror / relative, lines)
 
 
 async def test_a_filed_scan_without_text_is_found(tmp_path: Path) -> None:
     mirror = tmp_path / "documents"
-    filed(mirror, "Home/120 Oak St/2024-03-15 Riverside Water - Water Bill.pdf", LETTER)
+    scan_pdf(mirror / "Home/120 Oak St/2024-03-15 Riverside Water - Water Bill.pdf", [side(LETTER)])
     filed(mirror, "Home/2024-06-02 Corner Hardware - Receipt.pdf", RECEIPT)
     index = DocumentIndex(mirror, tmp_path / "index")
     await index.refresh()

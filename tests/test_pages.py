@@ -1,63 +1,91 @@
-"""Page cleanup, tested on generated scans. Needs Tesseract with orientation data (`osd`)."""
+"""Page cleanup, tested on generated scans.
+
+Blank detection and cropping are image checks and run without OCR. The OCR-dependent behavior
+(rotation, straightening, double-feed detection on the read text) is checked on one shared batch,
+so Tesseract (with orientation data, `osd`) runs once for the module.
+"""
 
 from pathlib import Path
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 from scans import LETTER, PAPER, RECEIPT, scan_pdf, show_through, side
 
-from scan_processor.pages import PreparedBatch, prepare
+from scan_processor.pages import PreparedBatch, crop_to_paper, is_blank, prepare
 
 
-def run(tmp_path: Path, sides: list[Image.Image]) -> PreparedBatch:
-    return prepare(scan_pdf(tmp_path / "scan.pdf", sides), tmp_path / "work")
+def gray(image: Image.Image) -> NDArray[np.uint8]:
+    return np.asarray(image.convert("L"), dtype=np.uint8)
 
 
 def words(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-def test_blank_sides_are_dropped_and_printed_sides_kept(tmp_path: Path) -> None:
-    batch = run(tmp_path, [side(LETTER), show_through(LETTER)])
-    assert [(p.sheet, p.side) for p in batch.pages] == [(1, "front")]
-    assert [(d.sheet, d.side, d.reason) for d in batch.dropped] == [(1, "back", "blank")]
-    assert "total amount due 60.85" in words(batch.pages[0].text)
+def marked() -> Image.Image:
+    image = side(None)
+    ImageDraw.Draw(image).line([(1200, 2900), (1420, 2860)], fill=(30, 30, 30), width=6)
+    return image
 
 
-def test_a_side_with_only_a_small_mark_is_kept(tmp_path: Path) -> None:
-    marked = side(None)
-    ImageDraw.Draw(marked).line([(1200, 2900), (1420, 2860)], fill=(30, 30, 30), width=6)
-    batch = run(tmp_path, [side(RECEIPT), marked])
-    assert [(p.sheet, p.side) for p in batch.pages] == [(1, "front"), (1, "back")]
+@pytest.mark.parametrize(
+    ("image", "blank"),
+    [
+        (side(None), True),
+        (show_through(LETTER), True),
+        (marked(), False),
+        (side(RECEIPT), False),
+    ],
+    ids=["empty", "show-through", "small-mark", "printed"],
+)
+def test_only_sides_without_marks_count_as_blank(image: Image.Image, blank: bool) -> None:
+    assert is_blank(gray(image)) is blank
 
 
-def test_a_sheet_fed_twice_is_dropped_once(tmp_path: Path) -> None:
-    blank = side(None)
-    batch = run(
-        tmp_path,
-        [side(LETTER), blank, side(LETTER, skew=0.4), blank, side(RECEIPT), blank],
-    )
-    assert [p.sheet for p in batch.pages] == [1, 3]
-    double = [d for d in batch.dropped if d.reason == "double-feed"]
-    assert [(d.sheet, d.detail) for d in double] == [(2, "same as sheet 1")]
-    assert (tmp_path / "work" / "pages" / "page-002.png").exists()
+def test_pages_are_cropped_to_the_paper() -> None:
+    bgr = np.ascontiguousarray(np.asarray(side(RECEIPT), dtype=np.uint8)[:, :, ::-1])
+    height, width = crop_to_paper(bgr).shape[:2]
+    assert abs(width - PAPER[0]) < 15
+    assert abs(height - PAPER[1]) < 15
 
 
-def test_skewed_and_upside_down_pages_are_read(tmp_path: Path) -> None:
-    batch = run(tmp_path, [side(LETTER, skew=2.5), side(RECEIPT, upside_down=True)])
-    assert "total amount due 60.85" in words(batch.pages[0].text)
-    assert "total paid by card 41.66" in words(batch.pages[1].text)
+@pytest.fixture(scope="module")
+def batch(tmp_path_factory: pytest.TempPathFactory) -> tuple[PreparedBatch, Path]:
+    """Sheet 1 skewed with show-through on the back, sheet 2 the same sheet fed again, sheet 3
+    upside down."""
+    root = tmp_path_factory.mktemp("batch")
+    sides = [
+        side(LETTER, skew=2.5),
+        show_through(LETTER),
+        side(LETTER, skew=0.4),
+        side(None),
+        side(RECEIPT, upside_down=True),
+        side(None),
+    ]
+    return prepare(scan_pdf(root / "scan.pdf", sides), root / "work"), root / "work"
 
 
-def test_pages_are_cropped_to_the_paper(tmp_path: Path) -> None:
-    run(tmp_path, [side(RECEIPT), side(None)])
-    with Image.open(tmp_path / "work" / "raw" / "crop-001.jpg") as cropped:
-        assert abs(cropped.width - PAPER[0]) < 15
-        assert abs(cropped.height - PAPER[1]) < 15
+def test_blank_sides_and_a_repeated_sheet_are_dropped(batch: tuple[PreparedBatch, Path]) -> None:
+    prepared, work = batch
+    assert [(p.page, p.sheet, p.side) for p in prepared.pages] == [(1, 1, "front"), (2, 3, "front")]
+    assert [(d.sheet, d.side, d.reason, d.detail) for d in prepared.dropped] == [
+        (1, "back", "blank", "no marks found"),
+        (2, "front", "double-feed", "same as sheet 1"),
+        (2, "back", "blank", "no marks found"),
+        (3, "back", "blank", "no marks found"),
+    ]
+    assert sorted(p.name for p in (work / "pages").iterdir()) == ["page-001.png", "page-002.png"]
 
 
-@pytest.mark.parametrize("count", [2, 4])
-def test_an_all_blank_batch_keeps_nothing(tmp_path: Path, count: int) -> None:
-    batch = run(tmp_path, [side(None)] * count)
-    assert batch.pages == []
-    assert len(batch.dropped) == count
+def test_skewed_and_upside_down_pages_are_read(batch: tuple[PreparedBatch, Path]) -> None:
+    prepared, _ = batch
+    assert "total amount due 60.85" in words(prepared.pages[0].text)
+    assert "total paid by card 41.66" in words(prepared.pages[1].text)
+
+
+def test_an_all_blank_batch_keeps_nothing(tmp_path: Path) -> None:
+    prepared = prepare(scan_pdf(tmp_path / "scan.pdf", [side(None)] * 4), tmp_path / "work")
+    assert prepared.pages == []
+    assert len(prepared.dropped) == 4

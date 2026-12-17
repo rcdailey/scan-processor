@@ -1,7 +1,7 @@
-"""A batch goes from upload to report, waits out usage limits, and fails loudly otherwise.
+"""A batch goes from cleaned pages to report, waits out usage limits, and fails loudly otherwise.
 
-Claude and OpenCloud are replaced here: their adapters have their own tests, and these tests
-cover the worker's order of steps, waiting, and reporting. Needs Tesseract like the page tests.
+Claude, OpenCloud, and page cleanup are replaced here: each has its own tests, and these tests
+cover the worker's order of steps, waiting, and reporting. Batches start already cleaned.
 """
 
 import asyncio
@@ -11,17 +11,39 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
+import pikepdf
 import pytest
-from scans import LETTER, RECEIPT, scan_pdf, side
+from scans import LETTER, RECEIPT, text_pdf
 
 from scan_processor import pipeline
 from scan_processor.agent import AgentFailed, UsageLimited
 from scan_processor.batches import BatchState, BatchStore, State
 from scan_processor.index import DocumentIndex
-from scan_processor.pages import PreparedBatch
+from scan_processor.pages import DroppedPage, KeptPage, PreparedBatch
 from scan_processor.plan import FilingPlan
 
 BATCH = "2026-12-10_182400"
+
+
+def prepared(store: BatchStore) -> None:
+    """Leave the received batch as page cleanup would: two pages kept, one blank side dropped."""
+    work = store.batch_dir(BATCH) / "work"
+    pdf = pikepdf.new()
+    for number, lines in enumerate((LETTER, RECEIPT)):
+        with pikepdf.open(text_pdf(work / f"source-{number}.pdf", lines)) as source:
+            pdf.pages.extend(source.pages)
+    pdf.save(work / "prepared.pdf")
+    PreparedBatch(
+        pages=[
+            KeptPage(1, 1, "front", "\n".join(LETTER)),
+            KeptPage(2, 2, "front", "\n".join(RECEIPT)),
+        ],
+        dropped=[DroppedPage(1, "back", "blank", "no marks found")],
+    ).save(work / "pages.json")
+    state = store.load(BATCH)
+    assert state is not None
+    state.state = State.PREPARED
+    store.save(state)
 
 
 class FreshMirror:
@@ -71,12 +93,13 @@ async def run_batch(
     mirror_dir = tmp_path / "documents"
     (mirror_dir / "Home" / "120 Oak St").mkdir(parents=True)
     store = BatchStore(tmp_path / "batches")
-    scan = scan_pdf(tmp_path / "scan.pdf", [side(LETTER), side(None), side(RECEIPT), side(None)])
+    scan = text_pdf(tmp_path / "scan.pdf", LETTER)
 
     async def body():  # type: ignore[no-untyped-def]
         yield scan.read_bytes()
 
     await store.receive(BATCH, body())
+    prepared(store)
 
     async def propose(batch: PreparedBatch, work: Path, feedback: str | None) -> dict[str, Any]:
         answer = answers.pop(0)

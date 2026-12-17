@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 
 import img2pdf
+import pikepdf
 from PIL import Image, ImageDraw, ImageFont
 
 PAPER = (2550, 3300)
@@ -57,6 +58,25 @@ def show_through(lines: list[str]) -> Image.Image:
     """A blank back side with the front's print faintly visible through the paper."""
     faint = side(lines).convert("L").point(lambda v: 243 - (243 - v) // 12)
     return faint.transpose(Image.Transpose.FLIP_LEFT_RIGHT).convert("RGB")
+
+
+def text_pdf(path: Path, lines: list[str]) -> Path:
+    """A one-page PDF with real text, like a document saved electronically; needs no OCR."""
+    pdf = pikepdf.new()
+    font = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont="/Helvetica"
+        )
+    )
+    shown = " ".join(f"({line}) Tj T*" for line in lines)
+    content = f"BT /F1 12 Tf 14 TL 72 720 Td {shown} ET".encode()
+    pdf.add_blank_page(page_size=(612, 792))
+    page = pdf.pages[0]
+    page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+    page.Contents = pdf.make_stream(content)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pdf.save(path)
+    return path
 
 
 def scan_pdf(path: Path, sides: list[Image.Image]) -> Path:
