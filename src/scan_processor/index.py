@@ -6,7 +6,8 @@ and modification time, so a refresh reads only new or changed files and drops re
 
 Comparison uses word shingles (runs of three words): a scanned page is a candidate duplicate of a
 filed document when most of the page's shingles also occur in that document. The agent makes the
-final call on each candidate.
+final call on each candidate. The index lives in SQLite with a shingle-to-document table, so a
+lookup is one query rather than a scan of every document.
 
 Ceiling: text comes from the first 20 pages of a file (OCR from the first 10), so a rescan of a
 later page of a very long document is not matched. Raise the limits if that turns up.
@@ -14,20 +15,18 @@ later page of a very long document is not matched. Raise the limits if that turn
 
 import asyncio
 import hashlib
-import json
 import logging
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
 
-import numpy as np
 import ocrmypdf
 import pypdfium2
-from numpy.typing import NDArray
 
 from scan_processor.standard import AREAS
 
@@ -40,13 +39,6 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 DOCUMENT_SUFFIXES = {".pdf", *IMAGE_SUFFIXES}
 CANDIDATE_CONTAINMENT = 0.5
 MIN_PAGE_SHINGLES = 20
-SAVE_EVERY = 25
-
-
-class Entry(TypedDict):
-    size: int
-    mtime: float
-    text: str
 
 
 @dataclass
@@ -55,9 +47,10 @@ class Candidate:
     containment: float
 
 
-def shingles(text: str) -> NDArray[np.int64]:
+def shingles(text: str) -> set[int]:
+    """Hashes of every run of three words, as signed 64-bit integers SQLite can store."""
     words = re.findall(r"[a-z0-9]{2,}", text.lower())
-    hashes = {
+    return {
         int.from_bytes(
             hashlib.blake2b(" ".join(words[i : i + 3]).encode(), digest_size=8).digest(),
             "big",
@@ -65,7 +58,6 @@ def shingles(text: str) -> NDArray[np.int64]:
         )
         for i in range(len(words) - 2)
     }
-    return np.array(sorted(hashes), dtype=np.int64)
 
 
 def is_indexed_path(relative: Path) -> bool:
@@ -120,19 +112,45 @@ def _ocr_pdf(path: Path) -> str:
         return sidecar.read_text()
 
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    text TEXT NOT NULL
+);
+-- One row per distinct shingle of a document: an inverted index from shingle to documents.
+CREATE TABLE IF NOT EXISTS shingles (
+    hash INTEGER NOT NULL,
+    path TEXT NOT NULL REFERENCES documents (path) ON DELETE CASCADE,
+    PRIMARY KEY (hash, path)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS shingles_by_path ON shingles (path);
+"""
+
+
 class DocumentIndex:
+    """The index, stored in SQLite on the data volume.
+
+    Each document is added or replaced in its own transaction, so an interrupted build keeps
+    everything indexed so far and resumes with the next file. Refreshes run in a worker thread
+    while lookups run on the event loop, so every operation opens its own connection.
+    """
+
     def __init__(self, mirror: Path, store: Path) -> None:
         self._mirror = mirror
-        self._file = store / "entries.json"
+        self._database = store / "index.sqlite3"
         store.mkdir(parents=True, exist_ok=True)
-        self._entries: dict[str, Entry] = {}
-        if self._file.exists():
-            self._entries = json.loads(self._file.read_text())
-        self._shingles: dict[str, NDArray[np.int64]] = {
-            path: shingles(entry["text"]) for path, entry in self._entries.items()
-        }
+        with closing(self._connect()) as db, db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(SCHEMA)
         self._lock = asyncio.Lock()
         self.ready = asyncio.Event()
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self._database, timeout=30)
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
 
     async def refresh(self) -> None:
         """Bring the index in line with the mirror; sets `ready` after the first full pass."""
@@ -148,43 +166,54 @@ class DocumentIndex:
                 stat = path.stat()
                 present[relative.as_posix()] = (stat.st_size, stat.st_mtime)
 
-        for gone in set(self._entries) - set(present):
-            del self._entries[gone]
-            del self._shingles[gone]
+        with closing(self._connect()) as db:
+            indexed = {
+                path: (size, mtime)
+                for path, size, mtime in db.execute("SELECT path, size, mtime FROM documents")
+            }
+            with db:
+                db.executemany(
+                    "DELETE FROM documents WHERE path = ?",
+                    [(gone,) for gone in indexed.keys() - present.keys()],
+                )
+            for key, (size, mtime) in sorted(present.items()):
+                if indexed.get(key) != (size, mtime):
+                    self._index(db, key, size, mtime)
 
-        pending = 0
-        for key, (size, mtime) in sorted(present.items()):
-            entry = self._entries.get(key)
-            if entry and entry["size"] == size and entry["mtime"] == mtime:
-                continue
-            try:
-                text = extract_text(self._mirror / key)
-            except Exception:  # one unreadable file must not stop indexing the rest
-                log.warning("could not read %s for the index", key, exc_info=True)
-                text = ""
-            self._entries[key] = Entry(size=size, mtime=mtime, text=text)
-            self._shingles[key] = shingles(text)
-            pending += 1
-            if pending % SAVE_EVERY == 0:
-                self._save()
-        self._save()
-
-    def _save(self) -> None:
-        tmp = self._file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._entries))
-        tmp.replace(self._file)
+    def _index(self, db: sqlite3.Connection, key: str, size: int, mtime: float) -> None:
+        try:
+            text = extract_text(self._mirror / key)
+        except Exception:  # one unreadable file must not stop indexing the rest
+            log.warning("could not read %s for the index", key, exc_info=True)
+            text = ""
+        with db:
+            db.execute("DELETE FROM documents WHERE path = ?", (key,))
+            db.execute(
+                "INSERT INTO documents (path, size, mtime, text) VALUES (?, ?, ?, ?)",
+                (key, size, mtime, text),
+            )
+            db.executemany(
+                "INSERT INTO shingles (hash, path) VALUES (?, ?)",
+                [(shingle, key) for shingle in shingles(text)],
+            )
 
     def candidates(self, text: str, limit: int = 5) -> list[Candidate]:
         """Filed documents that contain most of `text`, best first."""
         page = shingles(text)
         if len(page) < MIN_PAGE_SHINGLES:
             return []
-        found = []
-        for path, document in self._shingles.items():
-            if len(document) == 0:
-                continue
-            containment = float(np.isin(page, document, assume_unique=True).mean())
-            if containment >= CANDIDATE_CONTAINMENT:
-                found.append(Candidate(path, round(containment, 2)))
-        found.sort(key=lambda c: c.containment, reverse=True)
-        return found[:limit]
+        with closing(self._connect()) as db:
+            db.execute("CREATE TEMP TABLE page (hash INTEGER PRIMARY KEY)")
+            db.executemany("INSERT INTO page (hash) VALUES (?)", [(h,) for h in page])
+            rows = db.execute(
+                """
+                SELECT shingles.path, COUNT(*) AS shared
+                FROM page JOIN shingles ON shingles.hash = page.hash
+                GROUP BY shingles.path
+                HAVING shared >= ?
+                ORDER BY shared DESC, shingles.path
+                LIMIT ?
+                """,
+                (CANDIDATE_CONTAINMENT * len(page), limit),
+            ).fetchall()
+        return [Candidate(path, round(shared / len(page), 2)) for path, shared in rows]
