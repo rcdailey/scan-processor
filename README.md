@@ -10,6 +10,24 @@ document splits, what it is called, and where it goes, checks those choices agai
 and uploads the results through WebDAV. It keeps a one-way copy of the space on its own disk to
 choose folders and find duplicates. Terms are defined in the [glossary][glossary].
 
+## Note cards
+
+To tell Claude something the papers don't show, such as "this is the defendant's evidence packet for
+the Smith case, keep it together", write it on a pink 4 by 6 inch index card and put the card on top
+of those papers in the stack. Use a dark pen. Write on the back if you need more room.
+
+- A note covers the pages after its card, up to the next card or the end of the scan. One scan can
+  hold several cards.
+- No document is filed across a card. A card with nothing written on it only separates papers.
+- A note can say what the papers are, how they split, which case or matter they belong to, and how
+  they are named. It cannot break the [filing standard][standard], for example by asking for a
+  folder inside a matter; the report then says what was not followed.
+- Cards are never filed. The report lists each card with Claude's reading of the note, so a misread
+  note can be checked against the card.
+
+The processor recognizes a card only by its size and pink color, so keep pink index cards out of
+papers you scan for filing.
+
 ## Settings
 
 All settings come from environment variables. Personal values live only there.

@@ -1,8 +1,9 @@
 """The email sent for each batch: what was filed where, what was dropped, and every judgment call.
 
 The report is the only place a person sees what the processor decided, so it lists everything
-that could need checking against the paper: each filed document with the agent's decisions, each
-dropped page and why, documents sent to Unfiled and why, dispute copies, and delays.
+that could need checking against the paper: each note card as the agent read it, each filed
+document with the agent's decisions, each dropped page and why, documents sent to Unfiled and why,
+dispute copies, and delays.
 
 Each report is built once as sections of entries, then rendered by two templates in `templates/`:
 HTML for mail clients and plain text for the rest, so the two parts cannot list different things.
@@ -22,7 +23,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined, select_autoescap
 
 from scan_processor.batches import RETENTION_DAYS, BatchState
 from scan_processor.pages import PreparedBatch
-from scan_processor.plan import FiledDocument, FilingPlan
+from scan_processor.plan import FiledDocument, FilingPlan, NoteReading
 
 _templates = Environment(
     loader=PackageLoader("scan_processor"),
@@ -97,6 +98,12 @@ def _document(document: FiledDocument, batch: PreparedBatch, links: dict[str, st
     )
 
 
+def _note(note: NoteReading, batch: PreparedBatch) -> _Entry:
+    covered = _pages(note.pages, batch) if note.pages else "No pages followed it"
+    reading = note.reading or "Nothing written; divider only"
+    return _Entry(f"Note card on sheet {note.sheet}", facts=[covered], bullets=[reading])
+
+
 def _footer(state: BatchState, build: str) -> str:
     return (
         f"Batch {state.id}, processor build {build[:12]}. The original scan, cleaned pages, and "
@@ -118,13 +125,19 @@ def filed_report(
     to_sort = sum(1 for d in plan.documents if d.unfiled_reason)
     if to_sort:
         subject += f", {to_sort} need{'s' if to_sort == 1 else ''} sorting"
-    sheets = {p.sheet for p in batch.pages} | {d.sheet for d in batch.dropped}
+    sheets = (
+        {p.sheet for p in batch.pages}
+        | {d.sheet for d in batch.dropped}
+        | {n.sheet for n in batch.notes}
+    )
     summary = (
         f"Scanned {_when(state.received_at)}: {len(sheets)} sheet{'s' if len(sheets) != 1 else ''},"
         f" {len(batch.pages)} page{'s' if len(batch.pages) != 1 else ''} with content."
     )
 
     sections = []
+    if plan.notes:
+        sections.append(_Section("Notes", [_note(n, batch) for n in plan.notes]))
     unfiled = [_document(d, batch, links) for d in plan.documents if d.unfiled_reason]
     if unfiled:
         sections.append(_Section("Sent to Unfiled, please sort by hand", unfiled, "attention"))

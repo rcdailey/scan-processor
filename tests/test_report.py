@@ -9,8 +9,8 @@ from aiosmtpd.controller import Controller
 from aiosmtpd.smtp import Envelope
 
 from scan_processor.batches import BatchState
-from scan_processor.pages import DroppedPage, KeptPage, PreparedBatch
-from scan_processor.plan import DroppedDocument, FiledDocument, FilingPlan
+from scan_processor.pages import DroppedPage, KeptPage, NoteCard, PreparedBatch
+from scan_processor.plan import DroppedDocument, FiledDocument, FilingPlan, NoteReading
 from scan_processor.report import Mailer, failure_report, filed_report
 
 
@@ -86,6 +86,36 @@ def test_pages_name_their_sheets_and_sides() -> None:
     assert message["Subject"] == "Scan filed: 1 document"
     text, _ = parts(message)
     assert "Pages 1-6 (sheets 1-2, both sides; sheet 3, front; sheet 5, back)" in text
+
+
+def test_the_report_shows_each_note_card_and_the_pages_it_covered() -> None:
+    state = BatchState("2026-12-10_182400", "x", "2026-12-10T18:24:00+00:00")
+    batch = PreparedBatch(
+        pages=[KeptPage(n, sheet, "front", "") for n, sheet in ((1, 2), (2, 3))],
+        dropped=[],
+        notes=[NoteCard(1, 1, ["note-01-front.png"]), NoteCard(4, 3, [])],
+    )
+    plan = FilingPlan(
+        [FiledDocument([1, 2], "Legal/2026-11 Smith Case", "A - B.pdf")],
+        [],
+        [
+            NoteReading(1, 1, [1, 2], "Defendant evidence packet, keep together"),
+            NoteReading(2, 4, [], ""),
+        ],
+    )
+    message = filed_report(state, batch, plan, "0123456789abcdef", {})
+    for part in parts(message):
+        assert "4 sheets" in part
+        for expected in (
+            "Notes",
+            "Note card on sheet 1",
+            "Pages 1-2 (sheets 2-3, front)",
+            "Defendant evidence packet, keep together",
+            "Note card on sheet 4",
+            "No pages followed it",
+            "Nothing written; divider only",
+        ):
+            assert expected in part, expected
 
 
 def test_a_failed_batch_asks_for_attention() -> None:
