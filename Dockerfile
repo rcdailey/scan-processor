@@ -14,7 +14,7 @@ ARG RCLONE_VERSION=v1.76.1
 ARG TARGETARCH
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        ca-certificates curl unzip ghostscript openssh-client \
+        ca-certificates curl unzip ghostscript openssh-client pngquant \
         tesseract-ocr tesseract-ocr-eng \
     && curl --fail --location --silent --show-error --output /tmp/rclone.zip \
         "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-${TARGETARCH}.zip" \

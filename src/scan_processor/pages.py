@@ -67,6 +67,11 @@ ROTATE_CONFIDENCE = 2.0
 # memory on large nodes. Four keeps a batch quick within the limit.
 OCR_JOBS = 4
 
+# Pages are color JPEGs, which only the most aggressive level recompresses much: on an 84-page
+# legal packet, level 3 took the PDF from 58 MB to 32 MB with no visible loss in text or photos,
+# while level 2 saved 2 %. Levels 2 and 3 require pngquant.
+OCR_OPTIMIZE = 3
+
 
 @dataclass
 class KeptPage:
@@ -371,7 +376,7 @@ def _ocr(sides: list[_Side], work: Path) -> Path:
         jobs=OCR_JOBS,
         deskew=True,
         sidecar=sidecar,
-        optimize=1,
+        optimize=OCR_OPTIMIZE,
         output_type="pdf",
         progress_bar=False,
     )

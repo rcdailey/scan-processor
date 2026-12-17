@@ -91,7 +91,8 @@ differently.
 
 ## Development
 
-Page tests need Tesseract with the English (`eng`) and orientation (`osd`) data, and Ghostscript.
+Page tests need Tesseract with the English (`eng`) and orientation (`osd`) data, Ghostscript, and
+pngquant.
 
 ```sh
 uv sync
