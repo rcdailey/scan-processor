@@ -44,6 +44,10 @@ PREVIEW_DPI = 100
 # enough text to reach this lower threshold stay as scanned.
 ROTATE_CONFIDENCE = 2.0
 
+# OCRmyPDF defaults to one job per CPU of the node, not the pod's share, which exhausts the pod's
+# memory on large nodes. Four keeps a batch quick within the limit.
+OCR_JOBS = 4
+
 
 @dataclass
 class KeptPage:
@@ -195,6 +199,7 @@ def _ocr(sides: list[_Side], work: Path) -> Path:
         language=["eng"],
         rotate_pages=True,
         rotate_pages_threshold=ROTATE_CONFIDENCE,
+        jobs=OCR_JOBS,
         deskew=True,
         sidecar=sidecar,
         optimize=1,

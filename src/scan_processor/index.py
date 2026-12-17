@@ -33,7 +33,10 @@ from scan_processor.standard import AREAS
 log = logging.getLogger(__name__)
 
 TEXT_PAGES = 20
-OCR_PAGES = "1-10"
+OCR_PAGES = 10
+# OCRmyPDF runs one job per CPU it sees, which is every CPU of the node, not the pod's share;
+# eight parallel jobs exceeded the pod's 4 GiB limit. Indexing is background work, so two.
+OCR_JOBS = 2
 MIN_TEXT_CHARS = 50
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 DOCUMENT_SUFFIXES = {".pdf", *IMAGE_SUFFIXES}
@@ -76,15 +79,16 @@ def extract_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         document = pypdfium2.PdfDocument(path)
         try:
+            page_count = len(document)
             text = "\n".join(
                 document[i].get_textpage().get_text_range()
-                for i in range(min(len(document), TEXT_PAGES))
+                for i in range(min(page_count, TEXT_PAGES))
             )
         finally:
             document.close()
         if len(text.strip()) >= MIN_TEXT_CHARS:
             return text
-        return _ocr_pdf(path)
+        return _ocr_pdf(path, min(page_count, OCR_PAGES))
     tesseract = shutil.which("tesseract")
     if tesseract is None:
         raise FileNotFoundError("tesseract is not installed")
@@ -94,14 +98,15 @@ def extract_text(path: Path) -> str:
     return result.stdout
 
 
-def _ocr_pdf(path: Path) -> str:
+def _ocr_pdf(path: Path, pages: int) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         sidecar = Path(tmp) / "text.txt"
         ocrmypdf.ocr(
             path,
             Path(tmp) / "out.pdf",
             language=["eng"],
-            pages=OCR_PAGES,
+            pages=f"1-{pages}",
+            jobs=OCR_JOBS,
             skip_text=True,
             rotate_pages=True,
             sidecar=sidecar,
