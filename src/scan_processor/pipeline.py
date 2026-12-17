@@ -104,7 +104,7 @@ class Worker:
     async def _advance(self, state: BatchState) -> None:
         work = self._store.batch_dir(state.id) / "work"
         if state.state is State.RECEIVED:
-            await asyncio.to_thread(pages.prepare, self._store.scan_path(state.id), work)
+            await pages.prepare_in_process(self._store.scan_path(state.id), work)
             self._save(state, State.PREPARED)
         batch = PreparedBatch.load(work / "pages.json")
 

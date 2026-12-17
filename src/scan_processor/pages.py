@@ -7,9 +7,13 @@ under `cleanup/`), crops to the paper, straightens and rotates each page, and ad
 It never drops a page it is unsure about: every threshold below errs toward keeping.
 """
 
+import asyncio
 import difflib
 import json
+import logging
+import os
 import re
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -21,7 +25,7 @@ import pikepdf
 import pypdfium2
 from numpy.typing import NDArray
 
-from scan_processor import show_through
+from scan_processor import logs, show_through
 
 # A side counts as blank only when almost no pixel is ink-dark after the paper's shading and
 # show-through from the other side are flattened. Measured on real scans: blank sides with
@@ -155,6 +159,45 @@ def _extract_images(scan: Path, out_dir: Path) -> list[Path]:
     return paths
 
 
+class CleanupFailed(Exception):
+    pass
+
+
+# Cleanup allocates and frees arrays of about 130 MB at every step. glibc hands allocations that
+# large back to the kernel when freed, so each step faulted fresh pages in again: on a 40-side
+# batch, about half of cleanup's time was the kernel's. These tunables keep freed memory in the
+# process for reuse. Cleanup therefore runs in its own process: the memory is returned when it
+# exits, and running out of memory fails the batch instead of restarting the service.
+ALLOCATOR_TUNABLES = "glibc.malloc.mmap_max=0:glibc.malloc.trim_threshold=4294967295"
+
+
+async def prepare_in_process(scan: Path, work: Path) -> None:
+    """`prepare` in a child process; its log goes to this process's output, and its error, if
+    any, is raised here as CleanupFailed with the same text."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        __name__,
+        str(scan),
+        str(work),
+        stdout=asyncio.subprocess.PIPE,
+        env={**os.environ, "GLIBC_TUNABLES": ALLOCATOR_TUNABLES},
+    )
+    try:
+        error, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    code = await process.wait()
+    if code < 0:
+        raise CleanupFailed(f"page cleanup was killed by signal {-code}, likely out of memory")
+    if code:
+        # The child prints the reason last; any library output on stdout comes before it.
+        lines = error.decode(errors="replace").strip().splitlines()
+        raise CleanupFailed(lines[-1] if lines else f"page cleanup exited with code {code}")
+
+
 def prepare(scan: Path, work: Path) -> PreparedBatch:
     """Clean `scan` into `work/prepared.pdf`, page previews, and `work/pages.json`."""
     work.mkdir(parents=True, exist_ok=True)
@@ -175,21 +218,19 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
         regions = [paper_region(image) for image in images]
         # Blank detection reads each side as scanned, before any cleanup.
         blank = [is_blank(np.asarray(cv2.cvtColor(i, cv2.COLOR_BGR2GRAY))) for i in images]
-        if len(images) == 2:
-            cleaned = list(show_through.clean_sheet(images[0], images[1], *regions))
-        else:
-            cleaned = [show_through.clean_side(images[0], regions[0])]
-        for offset, (result, region) in enumerate(zip(cleaned, regions, strict=True)):
+        for offset, result in enumerate(_clean(images, regions, blank)):
             side = "front" if offset == 0 else "back"
             name = f"side-{first + offset + 1:03d}"
+            if result is None:
+                cleanup[name] = {"sheet": sheet, "side": side, "skipped": "blank"}
+                dropped.append(DroppedPage(sheet, side, "blank", "no marks found"))
+                continue
             cleanup[name] = {"sheet": sheet, "side": side, **result.measurements}
             removed_layer = cleanup_dir / f"{name}-removed.jpg"
             cv2.imwrite(str(removed_layer), result.removed, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            if blank[offset]:
-                dropped.append(DroppedPage(sheet, side, "blank", "no marks found"))
-                continue
             cropped = raw_dir / f"crop-{first + offset + 1:03d}.jpg"
-            cv2.imwrite(str(cropped), result.image[region], [cv2.IMWRITE_JPEG_QUALITY, 90])
+            crop = result.image[regions[offset]]
+            cv2.imwrite(str(cropped), crop, [cv2.IMWRITE_JPEG_QUALITY, 90])
             sides.append(_Side(sheet, side, cropped))
     (cleanup_dir / "measurements.json").write_text(json.dumps(cleanup, indent=2))
 
@@ -204,6 +245,24 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
     batch = PreparedBatch(pages, dropped)
     batch.save(work / "pages.json")
     return batch
+
+
+def _clean(
+    images: list[NDArray[np.uint8]], regions: list[show_through.Region], blank: list[bool]
+) -> list[show_through.CleanedSide | None]:
+    """One sheet's sides without show-through; None for a blank side, which is dropped unread.
+
+    A blank side has no print that could show through onto its other side, so a sheet with one
+    blank side cleans its printed side alone.
+    """
+    printed = [i for i, is_blank_side in enumerate(blank) if not is_blank_side]
+    cleaned: list[show_through.CleanedSide | None] = [None] * len(images)
+    if len(printed) == 2:
+        cleaned[:] = show_through.clean_sheet(images[0], images[1], *regions)
+    elif printed:
+        (only,) = printed
+        cleaned[only] = show_through.clean_side(images[only], regions[only])
+    return cleaned
 
 
 @dataclass(eq=False)
@@ -276,3 +335,14 @@ def _write_pages(ocr_pdf: Path, remove: list[int], pages: list[KeptPage], work: 
             bitmap.to_pil().save(previews / f"page-{number:03d}.png")
     finally:
         document.close()
+
+
+if __name__ == "__main__":
+    logs.configure()
+    try:
+        prepare(Path(sys.argv[1]), Path(sys.argv[2]))
+    except Exception as failure:
+        logging.getLogger(__name__).exception("page cleanup failed")
+        # The one line on stdout: the reason the parent reports for the batch.
+        print(f"{type(failure).__name__}: {failure}")
+        sys.exit(1)

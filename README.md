@@ -58,7 +58,7 @@ In `work/cleanup/`, `side-NNN-removed.jpg` shows what was taken from scanned sid
 darker than it was: show-through appears as the other side's mirrored print, and a lost mark as
 itself. `measurements.json` holds, per side, the paper level, how the other side was lined up (blur,
 offset, rotation), the show-through strength, the paper grain, and the share of the paper each step
-lightened.
+lightened. Sides dropped as blank are not cleaned, so they have no image and are marked `skipped`.
 
 To try changed instructions on a past batch, deploy them and run, in the processor's container:
 
