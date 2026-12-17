@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 from scans import LETTER, PAPER, RECEIPT, scan_pdf, show_through, side
 
-from scan_processor.pages import PreparedBatch, crop_to_paper, is_blank, prepare
+from scan_processor.pages import PreparedBatch, is_blank, paper_region, prepare
 
 
 def gray(image: Image.Image) -> NDArray[np.uint8]:
@@ -46,7 +46,7 @@ def test_only_sides_without_marks_count_as_blank(image: Image.Image, blank: bool
 
 def test_pages_are_cropped_to_the_paper() -> None:
     bgr = np.ascontiguousarray(np.asarray(side(RECEIPT), dtype=np.uint8)[:, :, ::-1])
-    height, width = crop_to_paper(bgr).shape[:2]
+    height, width = bgr[paper_region(bgr)].shape[:2]
     assert abs(width - PAPER[0]) < 15
     assert abs(height - PAPER[1]) < 15
 

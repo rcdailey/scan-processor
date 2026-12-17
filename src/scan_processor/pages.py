@@ -2,8 +2,9 @@
 
 The Pi delivers one image-only PDF per batch, each page a full-width duplex scan with the scanner's
 gray background visible at the sides (overscan). This module drops blank sides and sheets fed
-twice, crops to the paper, straightens and rotates each page, and adds a text layer. It never
-drops a page it is unsure about: every threshold below errs toward keeping.
+twice, removes show-through and whitens the paper (`show_through`, which records what it removed
+under `cleanup/`), crops to the paper, straightens and rotates each page, and adds a text layer.
+It never drops a page it is unsure about: every threshold below errs toward keeping.
 """
 
 import difflib
@@ -19,6 +20,8 @@ import ocrmypdf
 import pikepdf
 import pypdfium2
 from numpy.typing import NDArray
+
+from scan_processor import show_through
 
 # A side counts as blank only when almost no pixel is ink-dark after the paper's shading and
 # show-through from the other side are flattened. Measured on real scans: blank sides with
@@ -114,11 +117,12 @@ def _paper_span(profile: NDArray[np.float64]) -> tuple[int, int]:
     return start, end + 1
 
 
-def crop_to_paper(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
+def paper_region(image: NDArray[np.uint8]) -> show_through.Region:
+    """Rows and columns of the scan the paper covers, without the scanner's background."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     left, right = _paper_span(np.percentile(gray, 90, axis=0))
     top, bottom = _paper_span(np.percentile(gray, 90, axis=1))
-    return image[top:bottom, left:right]
+    return slice(top, bottom), slice(left, right)
 
 
 def _normalized(text: str) -> str:
@@ -130,6 +134,13 @@ def _same_sheet(a: str, b: str) -> bool:
     if min(len(a), len(b)) < DOUBLE_FEED_MIN_CHARS:
         return False
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= DOUBLE_FEED_SIMILARITY
+
+
+def _read(path: Path, index: int) -> NDArray[np.uint8]:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"page {index + 1} is not a readable image")
+    return np.asarray(image, dtype=np.uint8)
 
 
 def _extract_images(scan: Path, out_dir: Path) -> list[Path]:
@@ -150,20 +161,37 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
     raw_dir = work / "raw"
     raw_dir.mkdir(exist_ok=True)
 
+    cleanup_dir = work / "cleanup"
+    cleanup_dir.mkdir(exist_ok=True)
+    cleanup: dict[str, dict[str, object]] = {}
+
     sides: list[_Side] = []
     dropped: list[DroppedPage] = []
-    for index, raw in enumerate(_extract_images(scan, raw_dir)):
-        sheet, side = index // 2 + 1, "front" if index % 2 == 0 else "back"
-        image = cv2.imread(str(raw), cv2.IMREAD_COLOR)
-        if image is None:
-            raise ValueError(f"page {index + 1} is not a readable image")
-        image = np.asarray(image, dtype=np.uint8)
-        if is_blank(np.asarray(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), dtype=np.uint8)):
-            dropped.append(DroppedPage(sheet, side, "blank", "no marks found"))
-            continue
-        cropped = raw_dir / f"crop-{index + 1:03d}.jpg"
-        cv2.imwrite(str(cropped), crop_to_paper(image), [cv2.IMWRITE_JPEG_QUALITY, 90])
-        sides.append(_Side(sheet, side, cropped))
+    raws = _extract_images(scan, raw_dir)
+    # The scanner delivers each sheet as front then back; a lone last side has no partner.
+    for first in range(0, len(raws), 2):
+        sheet = first // 2 + 1
+        images = [_read(raws[index], index) for index in range(first, min(first + 2, len(raws)))]
+        regions = [paper_region(image) for image in images]
+        # Blank detection reads each side as scanned, before any cleanup.
+        blank = [is_blank(np.asarray(cv2.cvtColor(i, cv2.COLOR_BGR2GRAY))) for i in images]
+        if len(images) == 2:
+            cleaned = list(show_through.clean_sheet(images[0], images[1], *regions))
+        else:
+            cleaned = [show_through.clean_side(images[0], regions[0])]
+        for offset, (result, region) in enumerate(zip(cleaned, regions, strict=True)):
+            side = "front" if offset == 0 else "back"
+            name = f"side-{first + offset + 1:03d}"
+            cleanup[name] = {"sheet": sheet, "side": side, **result.measurements}
+            removed_layer = cleanup_dir / f"{name}-removed.jpg"
+            cv2.imwrite(str(removed_layer), result.removed, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if blank[offset]:
+                dropped.append(DroppedPage(sheet, side, "blank", "no marks found"))
+                continue
+            cropped = raw_dir / f"crop-{first + offset + 1:03d}.jpg"
+            cv2.imwrite(str(cropped), result.image[region], [cv2.IMWRITE_JPEG_QUALITY, 90])
+            sides.append(_Side(sheet, side, cropped))
+    (cleanup_dir / "measurements.json").write_text(json.dumps(cleanup, indent=2))
 
     pages: list[KeptPage] = []
     if sides:

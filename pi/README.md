@@ -3,7 +3,8 @@
 Pressing the scan button on a Fujitsu ScanSnap iX500 (USB, `04c5:132b`) attached to a Raspberry Pi
 scans every sheet in the feeder into one image-only PDF in `/srv/scans/inbox/`, and `scan-upload`
 sends it to the scan processor. The Pi only scans and wraps the scanner's JPEGs into a PDF.
-Cropping, straightening, blank-page removal, OCR, splitting, and filing happen in the processor.
+Show-through removal, cropping, straightening, blank-page removal, OCR, splitting, and filing happen
+in the processor.
 
 The files in this directory are installed by the processor: each time a new processor build starts,
 it compares the version installed on the Pi with its own and installs this directory over SSH when

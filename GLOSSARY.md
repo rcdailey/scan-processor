@@ -11,6 +11,8 @@ Terms for the documents tree itself (area, subject folder, matter, loose file) a
   letter.
 - **Double feed**: the same sheet scanned twice in a row within one batch. Its second copy is
   dropped.
+- **Show-through**: print from the other side of a sheet, faintly visible through the paper on a
+  page. Removed before the page is read. Also called bleed-through.
 - **Duplicate**: a document already filed in the tree, matched by content. See the standard.
 - **Mirror**: the processor's one-way, read-only copy of the Documents space on its own disk. Only
   the sync writes to it.

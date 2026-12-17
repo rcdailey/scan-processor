@@ -45,6 +45,7 @@ report's last lines:
 | `work/prepared.pdf`             | Cleaned, searchable pages                                    |
 | `work/pages.json`               | Each kept page's sheet, side, and text; dropped sides        |
 | `work/pages/`                   | The page previews the agent saw                              |
+| `work/cleanup/`                 | Per scanned side: what show-through removal took away        |
 | `work/agent/attempt-N/`         | One agent run: `prompt.md`, `transcript.jsonl`, `run.json`   |
 | `work/agent/replay-N/`          | One replay, with its checked `plan.json`                     |
 | `work/plan.json`                | The checked filing plan that was filed                       |
@@ -52,6 +53,12 @@ report's last lines:
 `transcript.jsonl` holds every message of the run: tool calls and their results, and Claude's
 summarized reasoning. `run.json` holds the build, model, effort, outcome, turns, usage, and the raw
 proposal before the standard checks.
+
+In `work/cleanup/`, `side-NNN-removed.jpg` shows what was taken from scanned side NNN, four times
+darker than it was: show-through appears as the other side's mirrored print, and a lost mark as
+itself. `measurements.json` holds, per side, the paper level, how the other side was lined up (blur,
+offset, rotation), the show-through strength, the paper grain, and the share of the paper each step
+lightened.
 
 To try changed instructions on a past batch, deploy them and run, in the processor's container:
 

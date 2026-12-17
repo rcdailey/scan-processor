@@ -9,9 +9,9 @@ the filing standard before filing it.
 
 - The filing standard. It is the only authority for where a document goes and what it is called.
 - The batch: each page's number, the sheet and side it came from, its OCR text, and the path of a
-  preview image. Pages are already straightened, cropped, and stripped of blank sides and sheets fed
-  twice. OCR text can contain errors; when it is unclear or the layout matters, read the preview
-  image.
+  preview image. Pages are already cleaned of show-through from the other side, straightened,
+  cropped, and stripped of blank sides and sheets fed twice. OCR text can contain errors; when it is
+  unclear or the layout matters, read the preview image.
 - The folder tree of the documents collection (areas, subject folders, and matters).
 - For each page, filed documents whose text contains most of the page, if any.
 
