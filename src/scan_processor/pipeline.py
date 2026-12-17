@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from scan_processor import pages, plan, report
-from scan_processor.agent import UsageLimited
+from scan_processor.agent import Proposer, UsageLimited
 from scan_processor.batches import BatchState, BatchStore, State
 from scan_processor.filer import OpenCloudUnavailable, split_documents
 from scan_processor.index import DocumentIndex
@@ -32,7 +32,12 @@ UNKNOWN_RESET_WAIT = 30 * 60
 RESET_MARGIN = 60
 MAX_BACKOFF = 15 * 60
 
-Propose = Callable[[PreparedBatch, Path, str | None], Awaitable[dict[str, Any]]]
+
+def next_record(work: Path, kind: str = "attempt") -> Path:
+    """A new directory for one agent run's record: `agent/attempt-1`, `agent/attempt-2`, ..."""
+    runs = work / "agent"
+    number = 1 + sum(1 for p in runs.glob(f"{kind}-*")) if runs.is_dir() else 1
+    return runs / f"{kind}-{number}"
 
 
 class Fresh(Protocol):
@@ -56,11 +61,13 @@ class Worker:
         mirror: Fresh,
         mirror_dir: Path,
         index: DocumentIndex,
-        propose: Propose,
+        propose: Proposer,
         filer: Files,
         send: Callable[[EmailMessage], None],
         wake: asyncio.Event,
+        build: str,
     ) -> None:
+        self._build = build
         self._store = store
         self._mirror = mirror
         self._mirror_dir = mirror_dir
@@ -90,7 +97,7 @@ class Worker:
             log.exception("batch %s failed", state.id)
             state.fail(f"{type(error).__name__}: {error}")
             self._store.save(state)
-            await self._mail(state, report.failure_report(state))
+            await self._mail(state, report.failure_report(state, self._build))
 
     async def _advance(self, state: BatchState) -> None:
         work = self._store.batch_dir(state.id) / "work"
@@ -118,7 +125,7 @@ class Worker:
                 lambda: self._filer.file(filing_plan, files, state, self._store.save),
             )
 
-        await self._mail(state, report.filed_report(state, batch, filing_plan))
+        await self._mail(state, report.filed_report(state, batch, filing_plan, self._build))
         self._store.finish(state)
         log.info("batch %s filed and reported", state.id)
 
@@ -141,7 +148,7 @@ class Worker:
     ) -> dict[str, Any]:
         while True:
             try:
-                return await self._propose(batch, work, feedback)
+                return await self._propose(batch, work, feedback, next_record(work))
             except UsageLimited as limited:
                 wait = (
                     max(limited.resets_at - time.time(), 0) + RESET_MARGIN

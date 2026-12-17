@@ -6,7 +6,6 @@ import logging
 import os
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -20,7 +19,6 @@ from scan_processor.batches import BatchStore, Received, UploadRejected
 from scan_processor.filer import Filer
 from scan_processor.index import DocumentIndex
 from scan_processor.mirror import Mirror
-from scan_processor.pages import PreparedBatch
 from scan_processor.pi_deploy import PiDeployer
 from scan_processor.pipeline import Worker
 from scan_processor.report import Mailer
@@ -112,20 +110,16 @@ def run(settings: Settings, host: str, port: int) -> None:
         settings.smtp_host, settings.smtp_port, settings.report_from, settings.report_to
     )
 
-    async def propose(batch: PreparedBatch, work: Path, feedback: str | None) -> dict[str, Any]:
-        return await agent.propose(
-            batch,
-            work,
-            settings.documents_dir,
-            index,
-            settings.claude_model,
-            settings.claude_effort,
-            settings.claude_oauth_token,
-            feedback,
-        )
-
     worker = Worker(
-        store, mirror, settings.documents_dir, index, propose, filer, mailer.send, intake.wake
+        store,
+        mirror,
+        settings.documents_dir,
+        index,
+        agent.proposer(settings, index),
+        filer,
+        mailer.send,
+        intake.wake,
+        settings.pi_bundle_version,
     )
 
     async def build_index() -> None:

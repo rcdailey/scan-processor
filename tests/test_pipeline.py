@@ -101,7 +101,11 @@ async def run_batch(
     await store.receive(BATCH, body())
     prepared(store)
 
-    async def propose(batch: PreparedBatch, work: Path, feedback: str | None) -> dict[str, Any]:
+    async def propose(
+        batch: PreparedBatch, work: Path, feedback: str | None, record: Path
+    ) -> dict[str, Any]:
+        # As the real agent does, with its prompt and transcript.
+        await asyncio.to_thread(record.mkdir, parents=True)
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -118,6 +122,7 @@ async def run_batch(
         filer,
         sent.append,
         asyncio.Event(),
+        "0123456789abcdef",
     )
     state = store.load(BATCH)
     assert state is not None
@@ -144,6 +149,15 @@ async def test_a_batch_is_filed_and_reported_after_waiting_out_the_usage_limit(
     state = store.load(BATCH)
     assert state is not None
     assert state.state is State.REPORTED
+
+    # The reported batch keeps its record: the original scan, cleaned pages, plan, and one
+    # record per agent run, including the one cut short by the usage limit.
+    batch_dir = store.batch_dir(BATCH)
+    assert (batch_dir / "scan.pdf").exists()
+    for kept in ("prepared.pdf", "pages.json", "plan.json"):
+        assert (batch_dir / "work" / kept).exists(), kept
+    runs = sorted(p.name for p in (batch_dir / "work" / "agent").iterdir())
+    assert runs == ["attempt-1", "attempt-2"]
 
 
 async def test_a_batch_the_agent_cannot_plan_needs_attention(tmp_path: Path) -> None:

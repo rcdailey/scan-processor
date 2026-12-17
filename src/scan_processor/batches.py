@@ -6,9 +6,9 @@ never a partial file. A batch is confirmed to the uploader only after its direct
 makes the Pi's delete-after-confirm safe.
 
 States move forward in this order: received, prepared, planned, filing, reported. Any state can
-move to failed. A reported batch keeps only its state for a while. On start, a failed batch
-returns to the state it failed in, keeping its completed steps, so a fixed build retries it
-without repeating uploads.
+move to failed. A reported batch keeps its diagnostic record for 90 days (see `finish`). On start,
+a failed batch returns to the state it failed in, keeping its completed steps, so a fixed build
+retries it without repeating uploads.
 """
 
 import asyncio
@@ -20,13 +20,16 @@ import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO
 
 BATCH_ID = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}$")
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+RETENTION_DAYS = 90
+# Work files that only exist to produce the kept ones; each is rebuilt by rerunning a step.
+INTERMEDIATE = ("raw", "assembled.pdf", "ocr.pdf", "ocr.txt", "documents")
 
 
 class State(StrEnum):
@@ -63,6 +66,7 @@ class BatchState:
     failed_in: State | None = None
     completed_steps: list[str] = field(default_factory=list)
     delays: list[str] = field(default_factory=list)
+    finished_at: str | None = None
 
     @classmethod
     def from_json(cls, text: str) -> BatchState:
@@ -171,36 +175,43 @@ class BatchStore:
         _write_atomic(self.batch_dir(state.id) / "state.json", state.to_json())
 
     def finish(self, state: BatchState) -> None:
-        """Mark a batch reported and delete its files, keeping only its state.
+        """Mark a batch reported, keeping its diagnostic record and dropping intermediate files.
 
-        The kept state makes a late retry of the same upload return `ALREADY_STORED` instead of
-        processing the batch a second time. `prune_finished` deletes it after a while.
+        The record (the original scan, the cleaned pages and their text, every agent run, and
+        the filing plan) stays for `RETENTION_DAYS` to debug, replay, and evaluate filings, and
+        to revisit the original after a processing error. The kept state also makes a late retry
+        of the same upload return `ALREADY_STORED` instead of processing the batch again.
         """
         state.state = State.REPORTED
+        state.finished_at = datetime.now(UTC).isoformat()
         self.save(state)
-        for path in self.batch_dir(state.id).iterdir():
-            if path.name == "state.json":
-                continue
+        work = self.batch_dir(state.id) / "work"
+        for name in INTERMEDIATE:
+            path = work / name
             if path.is_dir():
                 shutil.rmtree(path)
             else:
-                path.unlink()
+                path.unlink(missing_ok=True)
 
-    def prune_finished(self, older_than_days: int = 30) -> None:
-        cutoff = datetime.now(UTC).timestamp() - older_than_days * 86400
-        for path in self.root.iterdir():
-            state = self.load(path.name) if not path.name.startswith(".") else None
-            if state and state.state is State.REPORTED and path.stat().st_mtime < cutoff:
-                shutil.rmtree(path)
+    def prune_finished(self) -> None:
+        """Delete reported batches whose record is older than `RETENTION_DAYS`."""
+        cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
+        for state in self._all():
+            finished = state.finished_at and datetime.fromisoformat(state.finished_at)
+            if state.state is State.REPORTED and finished and finished < cutoff:
+                shutil.rmtree(self.batch_dir(state.id))
 
-    def pending(self) -> list[BatchState]:
-        """Batches still to process, oldest first."""
+    def _all(self) -> list[BatchState]:
         states = (
             self.load(path.name)
             for path in sorted(self.root.iterdir())
             if not path.name.startswith(".")
         )
-        return [s for s in states if s is not None and s.state is not State.REPORTED]
+        return [s for s in states if s is not None]
+
+    def pending(self) -> list[BatchState]:
+        """Batches still to process, oldest first."""
+        return [s for s in self._all() if s.state is not State.REPORTED]
 
     def requeue_failed(self) -> list[str]:
         """Resume failed batches where they failed; called once at start so a new build retries."""

@@ -35,7 +35,7 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
         dropped=[DroppedDocument([3], "duplicate", "same invoice", "Home/old.pdf")],
     )
 
-    message = filed_report(state, batch, plan)
+    message = filed_report(state, batch, plan, "0123456789abcdef")
     body = message.get_content()
     assert message["Subject"] == "Scan filed: 2 documents"
     for expected in (
@@ -48,6 +48,8 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
         "sheet 4 front: fed twice (same as sheet 3)",
         "page 3 (sheet 3 front): duplicate of Home/old.pdf (same invoice)",
         "OpenCloud was unavailable",
+        "processor build 0123456789ab",
+        "scan-processor replay 2026-12-10_182400",
     ):
         assert expected in body, expected
 
@@ -55,6 +57,6 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
 def test_a_failed_batch_asks_for_attention() -> None:
     state = BatchState("2026-12-10_182400", "x", "now")
     state.fail("PdfError: unable to read the scan\nmore detail")
-    message = failure_report(state)
+    message = failure_report(state, "0123456789abcdef")
     assert message["Subject"] == "Scan needs attention: PdfError: unable to read the scan"
     assert "tried again" in message.get_content()

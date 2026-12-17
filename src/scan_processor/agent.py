@@ -7,14 +7,16 @@ structured proposal (see `plan.PROPOSAL_SCHEMA`) that `plan.validate` checks bef
 filed.
 """
 
+import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime
 from http import HTTPStatus
 from importlib import resources
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TextIO, cast
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -29,7 +31,7 @@ from claude_agent_sdk.types import EffortLevel, HookContext, HookInput, HookJSON
 from scan_processor.index import DocumentIndex
 from scan_processor.pages import PreparedBatch
 from scan_processor.plan import PROPOSAL_SCHEMA
-from scan_processor.settings import share_dir
+from scan_processor.settings import Settings, share_dir
 from scan_processor.standard import AREAS, is_matter
 
 log = logging.getLogger(__name__)
@@ -88,13 +90,16 @@ def batch_prompt(
     mirror: Path,
     index: DocumentIndex,
     feedback: str | None,
+    ignore: frozenset[str],
 ) -> str:
     pages = [
         {
             **asdict(page),
             "text": page.text[:PAGE_TEXT_LIMIT],
             "preview": str(previews / f"page-{page.page:03d}.png"),
-            "duplicate_candidates": [asdict(c) for c in index.candidates(page.text)],
+            "duplicate_candidates": [
+                asdict(c) for c in index.candidates(page.text) if c.path not in ignore
+            ],
         }
         for page in batch.pages
     ]
@@ -104,6 +109,12 @@ def batch_prompt(
         "pages": pages,
     }
     prompt = f"File this batch.\n\n```json\n{json.dumps(body, indent=1)}\n```"
+    if ignore:
+        listed = "\n".join(f"- {path}" for path in sorted(ignore))
+        prompt += (
+            "\n\nThese files in the tree were filed from this same batch earlier. Treat them as"
+            f" if they did not exist; they are not duplicates:\n{listed}"
+        )
     if feedback:
         prompt += f"\n\nYour previous answer for this batch was rejected: {feedback}. Fix it."
     return prompt
@@ -153,13 +164,22 @@ async def propose(
     model: str,
     effort: EffortLevel,
     oauth_token: str,
+    record: Path,
+    build: str,
     feedback: str | None = None,
+    ignore: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Run the agent once and return its proposal; raises UsageLimited or AgentFailed."""
+    """Run the agent once and return its proposal; raises UsageLimited or AgentFailed.
+
+    Everything about the run is written to `record`: the prompt, every message (tool calls,
+    their results, and summarized reasoning), and `run.json` with the outcome, usage, and raw
+    proposal. `ignore` lists files filed from this batch earlier, for replays.
+    """
     previews = work / "pages"
     options = ClaudeAgentOptions(
         model=model,
         effort=effort,
+        thinking={"type": "adaptive", "display": "summarized"},
         env={"CLAUDE_CODE_OAUTH_TOKEN": oauth_token},
         system_prompt=system_prompt(),
         tools=TOOLS,
@@ -180,11 +200,87 @@ async def propose(
             ]
         },
     )
-    prompt = batch_prompt(batch, previews, mirror, index, feedback)
+    prompt = await asyncio.to_thread(
+        _start_record, record, batch, previews, mirror, index, feedback, ignore
+    )
+    run: dict[str, Any] = {
+        "started_at": datetime.now(UTC).isoformat(),
+        "build": build,
+        "model": model,
+        "effort": effort,
+        "feedback": feedback,
+        "ignore": sorted(ignore),
+        "outcome": "no result",
+    }
+    transcript = await asyncio.to_thread(_open_transcript, record)
+    try:
+        return await _run(prompt, options, transcript, run)
+    finally:
+        transcript.close()
+        run["finished_at"] = datetime.now(UTC).isoformat()
+        await asyncio.to_thread(_write_run, record, run)
 
+
+def _start_record(
+    record: Path,
+    batch: PreparedBatch,
+    previews: Path,
+    mirror: Path,
+    index: DocumentIndex,
+    feedback: str | None,
+    ignore: frozenset[str],
+) -> str:
+    """Build the prompt, which reads the tree and the index, and save it to the record."""
+    prompt = batch_prompt(batch, previews, mirror, index, feedback, ignore)
+    record.mkdir(parents=True, exist_ok=True)
+    (record / "prompt.md").write_text(prompt)
+    return prompt
+
+
+def _open_transcript(record: Path) -> TextIO:
+    return (record / "transcript.jsonl").open("w")
+
+
+def _write_run(record: Path, run: dict[str, Any]) -> None:
+    (record / "run.json").write_text(json.dumps(run, indent=2, default=str))
+
+
+Proposer = Callable[[PreparedBatch, Path, str | None, Path], Awaitable[dict[str, Any]]]
+
+
+def proposer(
+    settings: Settings, index: DocumentIndex, ignore: frozenset[str] = frozenset()
+) -> Proposer:
+    """`propose` bound to the deployment's settings, as the worker and replays call it."""
+
+    async def bound(
+        batch: PreparedBatch, work: Path, feedback: str | None, record: Path
+    ) -> dict[str, Any]:
+        return await propose(
+            batch,
+            work,
+            settings.documents_dir,
+            index,
+            settings.claude_model,
+            settings.claude_effort,
+            settings.claude_oauth_token,
+            record,
+            settings.pi_bundle_version,
+            feedback,
+            ignore,
+        )
+
+    return bound
+
+
+async def _run(
+    prompt: str, options: ClaudeAgentOptions, transcript: TextIO, run: dict[str, Any]
+) -> dict[str, Any]:
     resets_at: float | None = None
     limited = False
     async for message in query(prompt=prompt, options=options):
+        entry = {"type": type(message).__name__, **asdict(message)}
+        transcript.write(json.dumps(entry, default=str) + "\n")
         if isinstance(message, RateLimitEvent):
             if message.rate_limit_info.status == "rejected":
                 limited = True
@@ -192,15 +288,29 @@ async def propose(
         elif isinstance(message, AssistantMessage) and message.error == "rate_limit":
             limited = True
         elif isinstance(message, ResultMessage):
+            run.update(
+                session_id=message.session_id,
+                turns=message.num_turns,
+                duration_s=message.duration_ms / 1000,
+                usage=message.usage,
+                cost_usd=message.total_cost_usd,
+                subtype=message.subtype,
+                errors=message.errors,
+                proposal=message.structured_output,
+            )
             if limited or message.api_error_status == HTTPStatus.TOO_MANY_REQUESTS:
+                run["outcome"] = "usage limit"
                 raise UsageLimited(resets_at)
             if message.is_error or not isinstance(message.structured_output, dict):
+                run["outcome"] = "no proposal"
                 detail = "; ".join(message.errors or []) or message.subtype
                 raise AgentFailed(f"the agent ended without a proposal ({detail})")
+            run["outcome"] = "proposal"
             log.info(
                 "agent finished in %d turns, %.0f s", message.num_turns, message.duration_ms / 1000
             )
             return message.structured_output
     if limited:
+        run["outcome"] = "usage limit"
         raise UsageLimited(resets_at)
     raise AgentFailed("the agent ended without a result")

@@ -8,7 +8,7 @@ dropped page and why, documents sent to Unfiled and why, dispute copies, and del
 import smtplib
 from email.message import EmailMessage
 
-from scan_processor.batches import BatchState
+from scan_processor.batches import RETENTION_DAYS, BatchState
 from scan_processor.pages import PreparedBatch
 from scan_processor.plan import FilingPlan
 
@@ -19,7 +19,18 @@ def _pages(numbers: list[int], batch: PreparedBatch) -> str:
     return f"{label} {', '.join(str(n) for n in numbers)} ({'; '.join(sides[n] for n in numbers)})"
 
 
-def filed_report(state: BatchState, batch: PreparedBatch, plan: FilingPlan) -> EmailMessage:
+def _footer(state: BatchState, build: str) -> list[str]:
+    return [
+        "",
+        f"Batch {state.id}, processor build {build[:12]}. The original scan, cleaned pages, and",
+        f"Claude's full session are kept for {RETENTION_DAYS} days; replay with",
+        f"`scan-processor replay {state.id}` in the processor pod.",
+    ]
+
+
+def filed_report(
+    state: BatchState, batch: PreparedBatch, plan: FilingPlan, build: str
+) -> EmailMessage:
     count = len(plan.documents)
     subject = f"Scan filed: {count} document{'s' if count != 1 else ''}"
     sheets = {p.sheet for p in batch.pages} | {d.sheet for d in batch.dropped}
@@ -68,10 +79,10 @@ def filed_report(state: BatchState, batch: PreparedBatch, plan: FilingPlan) -> E
     if not plan.documents and not plan.dropped and not batch.pages:
         lines += ["Every page was blank, so nothing was filed.", ""]
 
-    return _message(subject, "\n".join(lines))
+    return _message(subject, "\n".join(lines + _footer(state, build)))
 
 
-def failure_report(state: BatchState) -> EmailMessage:
+def failure_report(state: BatchState, build: str) -> EmailMessage:
     reason = (state.failure or "unknown error").splitlines()[0][:120]
     body = "\n".join(
         [
@@ -81,6 +92,7 @@ def failure_report(state: BatchState) -> EmailMessage:
             "",
             "The scan is kept on the processor and is tried again from this point the next",
             "time the processor restarts, for example after a fix is deployed.",
+            *_footer(state, build),
         ]
     )
     return _message(f"Scan needs attention: {reason}", body)

@@ -33,6 +33,35 @@ All settings come from environment variables. Personal values live only there.
 | `PI_UPLOAD_URL`           | Upload URL the Pi is configured with                                  |
 | `DATA_DIR`                | Persistent data; default `/data`                                      |
 
+## Diagnostics
+
+Each batch keeps a record in `$DATA_DIR/batches/<batch>/` for 90 days after its report, named in the
+report's last lines:
+
+| Path                            | Contents                                                     |
+| ------------------------------- | ------------------------------------------------------------ |
+| `scan.pdf`                      | The upload, exactly as the Pi sent it                        |
+| `state.json`                    | Processing state, completed filing steps, delays, failure    |
+| `work/prepared.pdf`             | Cleaned, searchable pages                                    |
+| `work/pages.json`               | Each kept page's sheet, side, and text; dropped sides        |
+| `work/pages/`                   | The page previews the agent saw                              |
+| `work/agent/attempt-N/`         | One agent run: `prompt.md`, `transcript.jsonl`, `run.json`   |
+| `work/agent/replay-N/`          | One replay, with its checked `plan.json`                     |
+| `work/plan.json`                | The checked filing plan that was filed                       |
+
+`transcript.jsonl` holds every message of the run: tool calls and their results, and Claude's
+summarized reasoning. `run.json` holds the build, model, effort, outcome, turns, usage, and the raw
+proposal before the standard checks.
+
+To try changed instructions on a past batch, deploy them and run, in the processor's container:
+
+```sh
+scan-processor replay 2026-12-10_182400
+```
+
+It reruns planning with the running build, files nothing, and prints which documents would be filed
+differently.
+
 ## Development
 
 Page tests need Tesseract with the English (`eng`) and orientation (`osd`) data, and Ghostscript.

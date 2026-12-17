@@ -100,7 +100,13 @@ class FilingPlan:
         )
 
 
-def validate(proposal: dict[str, Any], page_count: int, mirror: Path) -> FilingPlan:
+def validate(
+    proposal: dict[str, Any],
+    page_count: int,
+    mirror: Path,
+    ignore: frozenset[str] = frozenset(),
+) -> FilingPlan:
+    """Check `proposal`; `ignore` lists files filed from this batch earlier, for replays."""
     _check_pages(proposal, page_count)
     taken: dict[str, set[str]] = {}
     documents: list[FiledDocument] = []
@@ -108,7 +114,7 @@ def validate(proposal: dict[str, Any], page_count: int, mirror: Path) -> FilingP
 
     for drop in proposal["dropped"]:
         matches = drop["matches"]
-        if drop["reason"] == "duplicate" and not _is_file(mirror, matches):
+        if drop["reason"] == "duplicate" and (not _is_file(mirror, matches) or matches in ignore):
             documents.append(
                 _unfiled(
                     drop["pages"],
@@ -131,10 +137,12 @@ def validate(proposal: dict[str, Any], page_count: int, mirror: Path) -> FilingP
             document = FiledDocument(
                 proposed["pages"], folder, name, decisions=list(proposed["decisions"])
             )
-        document.name = _free_name(document.folder, document.name, mirror, taken, document.notes)
+        document.name = _free_name(
+            document.folder, document.name, mirror, taken, document.notes, ignore
+        )
         document.created_folders = _missing_folders(document.folder, mirror)
         document.dispute_copies = _dispute_copies(
-            proposed["dispute_copies"], document, mirror, taken
+            proposed["dispute_copies"], document, mirror, taken, ignore
         )
         documents.append(document)
 
@@ -210,11 +218,20 @@ def _missing_folders(folder: str, mirror: Path) -> list[str]:
 
 
 def _free_name(
-    folder: str, name: str, mirror: Path, taken: dict[str, set[str]], notes: list[str]
+    folder: str,
+    name: str,
+    mirror: Path,
+    taken: dict[str, set[str]],
+    notes: list[str],
+    ignore: frozenset[str],
 ) -> str:
     """`name`, or `name (2)`, `(3)`, ... when the folder already has it (ignoring case)."""
     directory = mirror / folder
-    existing = {p.name.lower() for p in directory.iterdir()} if directory.is_dir() else set()
+    existing = (
+        {p.name.lower() for p in directory.iterdir() if f"{folder}/{p.name}" not in ignore}
+        if directory.is_dir()
+        else set()
+    )
     used = taken.setdefault(folder, set())
     stem = name.removesuffix(".pdf")
     candidate, number = name, 1
@@ -228,7 +245,11 @@ def _free_name(
 
 
 def _dispute_copies(
-    targets: list[str], document: FiledDocument, mirror: Path, taken: dict[str, set[str]]
+    targets: list[str],
+    document: FiledDocument,
+    mirror: Path,
+    taken: dict[str, set[str]],
+    ignore: frozenset[str],
 ) -> list[str]:
     copies = []
     for target in targets:
@@ -245,6 +266,6 @@ def _dispute_copies(
             document.notes.append(f"no copy made in '{folder}': not an existing dispute matter")
             continue
         notes: list[str] = []
-        name = _free_name(folder, document.name, mirror, taken, notes)
+        name = _free_name(folder, document.name, mirror, taken, notes, ignore)
         copies.append(f"{folder}/{name}")
     return copies

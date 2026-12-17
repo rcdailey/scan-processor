@@ -1,9 +1,10 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
-from scan_processor.batches import BatchStore, State
+from scan_processor.batches import RETENTION_DAYS, BatchStore, State
 from scan_processor.service import Intake, create_app
 
 SHARED = "abc123"
@@ -74,6 +75,22 @@ def test_a_retry_after_the_batch_finished_is_not_processed_again(root: Path) -> 
     response = api.put(f"/batches/{BATCH}", content=PDF, headers=AUTH)
     assert response.status_code == 200
     assert store.pending() == []
+
+
+def test_a_finished_batch_is_kept_for_the_retention_period(root: Path) -> None:
+    client(root).put(f"/batches/{BATCH}", content=PDF, headers=AUTH)
+    store = BatchStore(root)
+    state = store.load(BATCH)
+    assert state is not None
+    store.finish(state)
+
+    store.prune_finished()
+    assert store.scan_path(BATCH).read_bytes() == PDF
+
+    state.finished_at = (datetime.now(UTC) - timedelta(days=RETENTION_DAYS + 1)).isoformat()
+    store.save(state)
+    store.prune_finished()
+    assert not store.batch_dir(BATCH).exists()
 
 
 @pytest.mark.parametrize("failed_in", [State.RECEIVED, State.PREPARED, State.FILING])
