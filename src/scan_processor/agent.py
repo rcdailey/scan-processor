@@ -115,9 +115,22 @@ def batch_prompt(
         }
         for page in batch.pages
     ]
+    notes = [
+        {
+            "card": number,
+            "sheet": card.sheet,
+            "first_page": covered[0] if covered else None,
+            "last_page": covered[-1] if covered else None,
+            "images": [str(previews / name) for name in card.images],
+        }
+        for number, (card, covered) in enumerate(
+            zip(batch.notes, batch.note_pages(), strict=True), start=1
+        )
+    ]
     body = {
         "today": date.today().isoformat(),
         "folders": folder_tree(mirror),
+        "notes": notes,
         "pages": pages,
     }
     prompt = f"File this batch.\n\n```json\n{json.dumps(body, indent=1)}\n```"

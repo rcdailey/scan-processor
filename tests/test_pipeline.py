@@ -87,6 +87,7 @@ def proposal() -> dict[str, Any]:
             },
         ],
         "dropped": [],
+        "notes": [],
     }
 
 
@@ -179,7 +180,7 @@ async def test_a_batch_the_agent_cannot_plan_needs_attention(tmp_path: Path) -> 
 
 
 async def test_a_second_invalid_proposal_fails_the_batch(tmp_path: Path) -> None:
-    incomplete = {"documents": [proposal()["documents"][0]], "dropped": []}
+    incomplete = {**proposal(), "documents": [proposal()["documents"][0]]}
     store, sent, _ = await run_batch(tmp_path, [incomplete, incomplete])
 
     [message] = sent

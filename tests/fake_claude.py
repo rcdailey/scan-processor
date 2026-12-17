@@ -69,7 +69,7 @@ def replay() -> None:
             "total_cost_usd": 0,
             "usage": {},
             "result": "",
-            "structured_output": {"documents": [], "dropped": []},
+            "structured_output": {"documents": [], "dropped": [], "notes": []},
         }
     )
 

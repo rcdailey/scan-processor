@@ -1,6 +1,7 @@
 """The agent can read the documents tree and the batch, and nothing else on the machine."""
 
 import functools
+import json
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from scans import RECEIPT, text_pdf
 from scan_processor import agent
 from scan_processor.agent import FILED_TEXT_TOOL, confine, filed_text_tool, folder_tree
 from scan_processor.index import DocumentIndex
-from scan_processor.pages import KeptPage, PreparedBatch
+from scan_processor.pages import KeptPage, NoteCard, PreparedBatch
 
 
 async def decision(hook: Any, tool: str, tool_input: dict[str, str]) -> str:
@@ -105,11 +106,36 @@ async def test_the_transcript_names_files_read_but_leaves_out_their_content(
         batch, work, mirror, index, "model", "high", "token", record, "build"
     )
 
-    assert proposal == {"documents": [], "dropped": []}
+    assert proposal == {"documents": [], "dropped": [], "notes": []}
     transcript = (record / "transcript.jsonl").read_text()
     assert fake_claude.FILE in transcript
     assert fake_claude.ENCODED not in transcript
     assert f"<{len(fake_claude.ENCODED)} base64 characters omitted>" in transcript
+
+
+async def test_the_prompt_gives_each_note_card_its_pages_and_readable_images(
+    tmp_path: Path,
+) -> None:
+    mirror, previews = tmp_path / "documents", tmp_path / "work" / "pages"
+    mirror.mkdir()
+    batch = PreparedBatch(
+        pages=[KeptPage(n, n + 1, "front", "") for n in (1, 2, 3)],
+        dropped=[],
+        notes=[NoteCard(1, 1, []), NoteCard(3, 3, ["note-02-front.png", "note-02-back.png"])],
+    )
+    index = DocumentIndex(mirror, tmp_path / "index")
+
+    prompt = agent.batch_prompt(batch, previews, mirror, index, None, frozenset())
+
+    body = json.loads(prompt.split("```json\n")[1].split("\n```")[0])
+    assert [(n["first_page"], n["last_page"]) for n in body["notes"]] == [(1, 2), (3, 3)]
+    images = [image for note in body["notes"] for image in note["images"]]
+    assert images == [str(previews / "note-02-front.png"), str(previews / "note-02-back.png")]
+    hook = confine([mirror, previews])
+    assert [await decision(hook, "Read", {"file_path": image}) for image in images] == [
+        "allow",
+        "allow",
+    ]
 
 
 def test_the_folder_tree_lists_filing_targets_only(tmp_path: Path) -> None:

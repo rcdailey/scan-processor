@@ -75,7 +75,7 @@ async def replay(settings: Settings, batch_id: str) -> str:
     index = DocumentIndex(settings.documents_dir, settings.index_dir)
     record = next_record(work, "replay")
     proposal = await agent.proposer(settings, index, ignore)(batch, work, None, record)
-    replayed = plan.validate(proposal, len(batch.pages), settings.documents_dir, ignore)
+    replayed = plan.validate(proposal, batch, settings.documents_dir, ignore)
     replayed.save(record / "plan.json")
 
     lines = [
@@ -89,6 +89,11 @@ async def replay(settings: Settings, batch_id: str) -> str:
             f"- {d.path}: {decision}"
             for d in replayed.documents
             for decision in d.decisions + d.notes
+        ),
+        *(
+            ["", "Note readings:", *(f"- card {n.card}: {n.reading}" for n in replayed.notes)]
+            if replayed.notes
+            else []
         ),
         "",
         f"Record: {record}",

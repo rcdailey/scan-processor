@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from scan_processor.pages import KeptPage, PreparedBatch
 from scan_processor.plan import DroppedDocument, FiledDocument, FilingPlan, validate
 from scan_processor.replay import compare
 
@@ -57,8 +58,10 @@ def test_the_batch_s_own_filed_documents_do_not_count_against_a_replay(tmp_path:
         "dropped": [
             {"pages": [2], "reason": "duplicate", "detail": "same bill", "matches": next(iter(own))}
         ],
+        "notes": [],
     }
-    plan = validate(proposal, 2, tmp_path, own)
+    pages = PreparedBatch([KeptPage(n, n, "front", "") for n in (1, 2)], [])
+    plan = validate(proposal, pages, tmp_path, own)
     assert [d.path for d in plan.documents if d.unfiled_reason is None] == [
         f"Home/120 Oak St/{BILL}"
     ]

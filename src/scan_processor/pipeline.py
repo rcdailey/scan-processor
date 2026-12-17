@@ -134,17 +134,18 @@ class Worker:
 
     async def _plan(self, state: BatchState, batch: PreparedBatch, work: Path) -> plan.FilingPlan:
         if not batch.pages:
-            return plan.FilingPlan([], [])
+            nothing: dict[str, Any] = {"documents": [], "dropped": [], "notes": []}
+            return plan.validate(nothing, batch, self._mirror_dir)
         await self._mirror.wait_fresh()
         await self._index.refresh()
 
         proposal = await self._wait_for_usage(state, batch, work, None)
         try:
-            return plan.validate(proposal, len(batch.pages), self._mirror_dir)
+            return plan.validate(proposal, batch, self._mirror_dir)
         except plan.PlanError as error:
             # One retry with the problem explained; a second bad proposal fails the batch.
             proposal = await self._wait_for_usage(state, batch, work, str(error))
-            return plan.validate(proposal, len(batch.pages), self._mirror_dir)
+            return plan.validate(proposal, batch, self._mirror_dir)
 
     async def _wait_for_usage(
         self, state: BatchState, batch: PreparedBatch, work: Path, feedback: str | None

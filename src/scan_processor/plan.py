@@ -3,8 +3,9 @@
 A proposal is what Claude returns: how the batch's pages split into documents, and each
 document's folder and name. `validate` turns it into a filing plan by applying every rule of the
 standard that code can check. A document that breaks one goes to `Unfiled` with the reason, so a
-mistake by the agent never puts a file outside the standard. Page numbers refer to
-`prepared.pdf` and start at 1.
+mistake by the agent never puts a file outside the standard. A proposal with a document across a
+note card is rejected, like one that loses a page. Page numbers refer to `prepared.pdf` and start
+at 1.
 """
 
 import json
@@ -13,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from scan_processor import standard
+from scan_processor.pages import PreparedBatch
 
 UNFILED = "Unfiled"
 FALLBACK_NAME = "Unknown - Scanned Document.pdf"
@@ -20,7 +22,7 @@ FALLBACK_NAME = "Unknown - Scanned Document.pdf"
 PROPOSAL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["documents", "dropped"],
+    "required": ["documents", "dropped", "notes"],
     "properties": {
         "documents": {
             "type": "array",
@@ -51,8 +53,21 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["card", "reading"],
+                "properties": {
+                    "card": {"type": "integer", "minimum": 1},
+                    "reading": {"type": "string"},
+                },
+            },
+        },
     },
 }
+NOT_REPORTED = "(not reported)"
 
 
 class PlanError(Exception):
@@ -84,9 +99,20 @@ class DroppedDocument:
 
 
 @dataclass
+class NoteReading:
+    """A note card's note as the agent read it; empty when nothing is written on the card."""
+
+    card: int  # 1-based, in batch order
+    sheet: int
+    pages: list[int]
+    reading: str
+
+
+@dataclass
 class FilingPlan:
     documents: list[FiledDocument]
     dropped: list[DroppedDocument]
+    notes: list[NoteReading] = field(default_factory=list)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2))
@@ -97,17 +123,20 @@ class FilingPlan:
         return cls(
             documents=[FiledDocument(**d) for d in data["documents"]],
             dropped=[DroppedDocument(**d) for d in data["dropped"]],
+            # Plans made before note cards existed have none.
+            notes=[NoteReading(**n) for n in data.get("notes", [])],
         )
 
 
 def validate(
     proposal: dict[str, Any],
-    page_count: int,
+    batch: PreparedBatch,
     mirror: Path,
     ignore: frozenset[str] = frozenset(),
 ) -> FilingPlan:
     """Check `proposal`; `ignore` lists files filed from this batch earlier, for replays."""
-    _check_pages(proposal, page_count)
+    _check_pages(proposal, len(batch.pages))
+    _check_note_cards(proposal, batch)
     taken: dict[str, set[str]] = {}
     documents: list[FiledDocument] = []
     dropped: list[DroppedDocument] = []
@@ -147,7 +176,7 @@ def validate(
         documents.append(document)
 
     documents.sort(key=lambda d: min(d.pages))
-    return FilingPlan(documents, dropped)
+    return FilingPlan(documents, dropped, _note_readings(proposal, batch))
 
 
 def _check_pages(proposal: dict[str, Any], page_count: int) -> None:
@@ -166,6 +195,37 @@ def _check_pages(proposal: dict[str, Any], page_count: int) -> None:
         problems.append("every document and drop needs at least one page")
     if problems:
         raise PlanError("; ".join(problems))
+
+
+def _check_note_cards(proposal: dict[str, Any], batch: PreparedBatch) -> None:
+    """A note card divides the batch: no document or drop has pages on both sides of one."""
+    problems = []
+    for group in (*proposal["documents"], *proposal["dropped"]):
+        pages = group["pages"]
+        for number, card in enumerate(batch.notes, start=1):
+            if min(pages) < card.before_page <= max(pages):
+                problems.append(
+                    f"pages {sorted(pages)} span note card {number} (sheet {card.sheet}), which"
+                    f" comes before page {card.before_page}; a document never continues past a"
+                    " note card"
+                )
+    if problems:
+        raise PlanError("; ".join(problems))
+
+
+def _note_readings(proposal: dict[str, Any], batch: PreparedBatch) -> list[NoteReading]:
+    readings = {note["card"]: note["reading"].strip() for note in proposal["notes"]}
+    return [
+        NoteReading(
+            number,
+            card.sheet,
+            pages,
+            readings.get(number, NOT_REPORTED) if card.images else "",
+        )
+        for number, (card, pages) in enumerate(
+            zip(batch.notes, batch.note_pages(), strict=True), start=1
+        )
+    ]
 
 
 def _unfiled(pages: list[int], name: str, decisions: list[str], reason: str) -> FiledDocument:

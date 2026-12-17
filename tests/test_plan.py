@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from scan_processor.plan import FALLBACK_NAME, PlanError, validate
+from scan_processor.pages import KeptPage, NoteCard, PreparedBatch
+from scan_processor.plan import FALLBACK_NAME, NOT_REPORTED, NoteReading, PlanError, validate
 
 BILL = "2024-03-15 Riverside Water - Water Bill.pdf"
 
@@ -39,14 +40,21 @@ def document(
 
 
 def proposal(
-    *documents: dict[str, Any], dropped: list[dict[str, Any]] | None = None
+    *documents: dict[str, Any],
+    dropped: list[dict[str, Any]] | None = None,
+    notes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    return {"documents": list(documents), "dropped": dropped or []}
+    return {"documents": list(documents), "dropped": dropped or [], "notes": notes or []}
+
+
+def batch(count: int, *cards: NoteCard) -> PreparedBatch:
+    """`count` kept pages, one per sheet, with `cards` among them."""
+    return PreparedBatch([KeptPage(n, n, "front", "") for n in range(1, count + 1)], [], [*cards])
 
 
 def test_a_valid_document_is_filed_as_proposed(mirror: Path) -> None:
     name = "2024-04-15 Riverside Water - Water Bill.pdf"
-    plan = validate(proposal(document("Home/120 Oak St", name)), 1, mirror)
+    plan = validate(proposal(document("Home/120 Oak St", name)), batch(1), mirror)
     [filed] = plan.documents
     assert filed.path == f"Home/120 Oak St/{name}"
     assert filed.unfiled_reason is None
@@ -74,7 +82,7 @@ def test_a_valid_document_is_filed_as_proposed(mirror: Path) -> None:
 def test_a_document_breaking_the_standard_goes_to_unfiled(
     mirror: Path, folder: str, name: str, reason: str
 ) -> None:
-    plan = validate(proposal(document(folder, name)), 1, mirror)
+    plan = validate(proposal(document(folder, name)), batch(1), mirror)
     [filed] = plan.documents
     assert filed.folder == "Unfiled"
     assert filed.unfiled_reason is not None
@@ -83,7 +91,7 @@ def test_a_document_breaking_the_standard_goes_to_unfiled(
 
 
 def test_an_invalid_name_falls_back_to_a_valid_one(mirror: Path) -> None:
-    plan = validate(proposal(document("Bills", "bill.PDF")), 1, mirror)
+    plan = validate(proposal(document("Bills", "bill.PDF")), batch(1), mirror)
     assert plan.documents[0].name == FALLBACK_NAME
 
 
@@ -93,7 +101,7 @@ def test_allowed_new_folders_are_created(mirror: Path) -> None:
             document("Pets/Rex/2025-01 Adoption", "2025-01-04 City Shelter - Adoption Record.pdf"),
             document("Taxes/2025", "2026-01-20 Employer - W-2.pdf", pages=[2]),
         ),
-        2,
+        batch(2),
         mirror,
     )
     pets, taxes = plan.documents
@@ -105,7 +113,7 @@ def test_allowed_new_folders_are_created(mirror: Path) -> None:
 def test_a_taken_name_gets_a_number(mirror: Path) -> None:
     plan = validate(
         proposal(document("Home/120 Oak St"), document("Home/120 Oak St", pages=[2])),
-        2,
+        batch(2),
         mirror,
     )
     names = [d.name for d in plan.documents]
@@ -127,7 +135,7 @@ def test_dispute_copies_go_only_to_existing_dispute_matters(mirror: Path) -> Non
                 ],
             )
         ),
-        1,
+        batch(1),
         mirror,
     )
     [filed] = plan.documents
@@ -148,7 +156,7 @@ def test_a_duplicate_is_dropped_only_when_its_match_exists(mirror: Path) -> None
         {"pages": [2], "reason": "duplicate", "detail": "rescan", "matches": "Home/nowhere.pdf"},
         {"pages": [3], "reason": "not-a-document", "detail": "advertising insert", "matches": None},
     ]
-    plan = validate(proposal(dropped=dropped), 3, mirror)
+    plan = validate(proposal(dropped=dropped), batch(3), mirror)
     assert [(d.pages, d.reason) for d in plan.dropped] == [
         ([1], "duplicate"),
         ([3], "not-a-document"),
@@ -171,4 +179,47 @@ def test_page_assignment_errors_reject_the_proposal(
 ) -> None:
     documents = [document("Home/120 Oak St", pages=p) for p in pages]
     with pytest.raises(PlanError, match=re.escape(message)):
-        validate(proposal(*documents), 2, mirror)
+        validate(proposal(*documents), batch(2), mirror)
+
+
+# Pages 1-4 with a written card before page 2 and a blank card before page 4.
+CARDS = (NoteCard(2, 2, ["note-01-front.png"]), NoteCard(4, 4, []))
+
+
+@pytest.mark.parametrize(
+    ("documents", "dropped"),
+    [
+        ([[1, 2], [3], [4]], []),
+        ([[1], [2]], [[3, 4]]),
+    ],
+    ids=["document", "drop"],
+)
+def test_a_group_across_a_note_card_rejects_the_proposal(
+    mirror: Path, documents: list[list[int]], dropped: list[list[int]]
+) -> None:
+    drops = [
+        {"pages": p, "reason": "not-a-document", "detail": "insert", "matches": None}
+        for p in dropped
+    ]
+    filed = [document("Home/120 Oak St", pages=p) for p in documents]
+    with pytest.raises(PlanError, match="note card"):
+        validate(proposal(*filed, dropped=drops), batch(4, *CARDS), mirror)
+
+
+def test_note_cards_divide_the_plan_and_keep_their_readings(mirror: Path) -> None:
+    filed = [document("Home/120 Oak St", pages=p) for p in ([1], [2, 3], [4])]
+    plan = validate(
+        proposal(*filed, notes=[{"card": 1, "reading": " Evidence packet "}]),
+        batch(4, *CARDS),
+        mirror,
+    )
+    assert [d.pages for d in plan.documents] == [[1], [2, 3], [4]]
+    assert plan.notes == [
+        NoteReading(1, 2, [2, 3], "Evidence packet"),
+        NoteReading(2, 4, [4], ""),
+    ]
+
+
+def test_a_note_the_agent_did_not_read_says_so(mirror: Path) -> None:
+    plan = validate(proposal(document("Home/120 Oak St")), batch(1, *CARDS[:1]), mirror)
+    assert plan.notes == [NoteReading(1, 2, [], NOT_REPORTED)]
