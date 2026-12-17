@@ -21,10 +21,12 @@ install_file() { # mode owner source target
   mv -f "$tmp" "$4"
 }
 
+bundle=
+cleanup() { [[ -z $bundle ]] || rm -rf "$bundle"; }
+trap cleanup EXIT
+
 install_bundle() {
-  local bundle
   bundle=$(mktemp -d)
-  trap 'rm -rf "$bundle"' EXIT
   tar -x --no-same-owner -C "$bundle" -f -
 
   local required=(scan-to-inbox scan-upload install README.md upload.env version
