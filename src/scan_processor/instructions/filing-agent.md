@@ -51,8 +51,14 @@ Return only the structured result:
 
 Every page appears exactly once, in either a document or a drop.
 
-`decisions` lists, in plain words, each choice that was a judgment call: why pages were split or
-joined, which date was used when several appeared, why a folder was chosen over another, why a new
-folder was created, why something went to `Unfiled`, or that OCR text was unclear. Leave it empty
-when nothing was uncertain. Write for a person who has the paper in hand but did not see your
-reasoning.
+`decisions` lists each choice that was a judgment call: why pages were split or joined, which date
+was used when several appeared, why a folder was chosen over another, why a new folder was created,
+why something went to `Unfiled`, or that OCR text was unclear. Leave out choices the document or the
+standard settles on its own, such as pages that carry "Page 2 of 3" or a name part the standard
+requires. Leave it empty when nothing was uncertain.
+
+The reader has the paper in hand but did not see your reasoning, and checks each decision in a few
+seconds. Write each one as a single short sentence: the choice first, then the one fact that decided
+it, and the alternative you rejected when there was one. Leave out supporting detail the reader can
+see on the paper, and do not restate the file name, folder, or page numbers the report already
+shows.
