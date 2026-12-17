@@ -9,6 +9,10 @@ Terms for the documents tree itself (area, subject folder, matter, loose file) a
 - **Page**: one side of a sheet, as one image in the batch PDF.
 - **Document**: the pages that belong together and are filed as one PDF, such as one bill or one
   letter.
+- **Note card**: a pink 4 by 6 inch index card placed in a batch, with handwritten instructions for
+  the pages after it, up to the next note card or the end of the batch. It divides the batch: no
+  document spans a note card. A note card is never filed; one with nothing written on it only
+  divides.
 - **Double feed**: the same sheet scanned twice in a row within one batch. Its second copy is
   dropped.
 - **Show-through**: print from the other side of a sheet, faintly visible through the paper on a

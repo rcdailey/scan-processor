@@ -4,7 +4,8 @@ The Pi delivers one image-only PDF per batch, each page a full-width duplex scan
 gray background visible at the sides (overscan). This module drops blank sides and sheets fed
 twice, removes show-through and whitens the paper (`show_through`, which records what it removed
 under `cleanup/`), crops to the paper, straightens and rotates each page, and adds a text layer.
-It never drops a page it is unsure about: every threshold below errs toward keeping.
+It never drops a page it is unsure about: every threshold below errs toward keeping. Note cards
+are taken out before any of this, with a preview of each side that carries a note.
 """
 
 import asyncio
@@ -14,7 +15,8 @@ import logging
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 import cv2
@@ -44,7 +46,17 @@ BACKGROUND_MARGIN = 12
 DOUBLE_FEED_MIN_CHARS = 200
 DOUBLE_FEED_SIMILARITY = 0.97
 
+SCAN_DPI = 300
 PREVIEW_DPI = 100
+
+# A note card is a pink 4 by 6 inch index card, in either orientation. Size and color are
+# measured on the raw scan; the limits allow for cropping error and the scanner's color.
+NOTE_CARD_INCHES = (4.0, 6.0)
+NOTE_CARD_SIZE_TOLERANCE = 0.4
+# OpenCV hue runs 0-179: pink sits from magenta (about 150) through red (0) to about 10.
+NOTE_CARD_HUES = (150, 10)
+# White paper scans with almost no saturation; light pink card stock measures well above this.
+NOTE_CARD_MIN_SATURATION = 30
 
 # Tesseract's orientation confidence for an upside-down real bill measured about 7, below
 # OCRmyPDF's default threshold of 14, though the detected direction was right. Pages without
@@ -73,9 +85,24 @@ class DroppedPage:
 
 
 @dataclass
+class NoteCard:
+    """A note card found in the batch; it is in neither the kept nor the dropped pages.
+
+    `before_page` is the kept page that follows the card (page count + 1 when none does), so the
+    card's note covers the pages from there up to the next card. `images` are the card's sides
+    that carry marks, as file names in the preview directory.
+    """
+
+    sheet: int
+    before_page: int
+    images: list[str]
+
+
+@dataclass
 class PreparedBatch:
     pages: list[KeptPage]
     dropped: list[DroppedPage]
+    notes: list[NoteCard] = field(default_factory=list)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2))
@@ -86,7 +113,14 @@ class PreparedBatch:
         return cls(
             pages=[KeptPage(**p) for p in data["pages"]],
             dropped=[DroppedPage(**d) for d in data["dropped"]],
+            # Batches prepared before note cards existed have none.
+            notes=[NoteCard(**n) for n in data.get("notes", [])],
         )
+
+    def note_pages(self) -> list[list[int]]:
+        """For each note card, in order, the page numbers its note covers."""
+        bounds = [*(card.before_page for card in self.notes), len(self.pages) + 1]
+        return [list(range(start, end)) for start, end in pairwise(bounds)]
 
 
 def is_blank(gray: NDArray[np.uint8]) -> bool:
@@ -127,6 +161,34 @@ def paper_region(image: NDArray[np.uint8]) -> show_through.Region:
     left, right = _paper_span(np.percentile(gray, 90, axis=0))
     top, bottom = _paper_span(np.percentile(gray, 90, axis=1))
     return slice(top, bottom), slice(left, right)
+
+
+def _mostly(mask: NDArray[np.bool_], axis: int) -> tuple[int, int] | None:
+    """Start and end of the lines along `axis` where most of `mask` is set, or None."""
+    lines = np.flatnonzero(mask.mean(axis=axis) > 0.5)
+    return (int(lines[0]), int(lines[-1]) + 1) if len(lines) else None
+
+
+def note_card_region(image: NDArray[np.uint8]) -> show_through.Region | None:
+    """Where a note card lies on a raw scanned side, or None when the side is not one.
+
+    The card is found by its color, not by `paper_region`: pink stock can be darker than the
+    scanner's gray background, but the background has no color.
+    """
+    hue, saturation, _ = cv2.split(cv2.cvtColor(image, cv2.COLOR_BGR2HSV))
+    low, high = NOTE_CARD_HUES
+    pink = ((hue >= low) | (hue <= high)) & (saturation >= NOTE_CARD_MIN_SATURATION)
+    columns = _mostly(pink, axis=0)
+    if columns is None:
+        return None
+    rows = _mostly(pink[:, columns[0] : columns[1]], axis=1)
+    if rows is None:
+        return None
+    inches = sorted((end - start) / SCAN_DPI for start, end in (rows, columns))
+    expected = sorted(NOTE_CARD_INCHES)
+    if any(abs(a - b) > NOTE_CARD_SIZE_TOLERANCE for a, b in zip(inches, expected, strict=True)):
+        return None
+    return slice(*rows), slice(*columns)
 
 
 def _normalized(text: str) -> str:
@@ -208,8 +270,12 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
     cleanup_dir.mkdir(exist_ok=True)
     cleanup: dict[str, dict[str, object]] = {}
 
+    previews = work / "pages"
+    previews.mkdir(exist_ok=True)
+
     sides: list[_Side] = []
     dropped: list[DroppedPage] = []
+    card_sides: list[tuple[int, list[str]]] = []  # each card's sheet and preview file names
     raws = _extract_images(scan, raw_dir)
     # The scanner delivers each sheet as front then back; a lone last side has no partner.
     for first in range(0, len(raws), 2):
@@ -218,6 +284,18 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
         regions = [paper_region(image) for image in images]
         # Blank detection reads each side as scanned, before any cleanup.
         blank = [is_blank(np.asarray(cv2.cvtColor(i, cv2.COLOR_BGR2GRAY))) for i in images]
+        # A card is recognized on the raw scan: cleanup whitens paper, which would erase the pink.
+        if note_card_region(images[0]) is not None:
+            for offset in range(len(images)):
+                side = "front" if offset == 0 else "back"
+                cleanup[f"side-{first + offset + 1:03d}"] = {
+                    "sheet": sheet,
+                    "side": side,
+                    "skipped": "note card",
+                }
+            names = _card_previews(images, regions, blank, len(card_sides) + 1, previews)
+            card_sides.append((sheet, names))
+            continue
         for offset, result in enumerate(_clean(images, regions, blank)):
             side = "front" if offset == 0 else "back"
             name = f"side-{first + offset + 1:03d}"
@@ -237,12 +315,16 @@ def prepare(scan: Path, work: Path) -> PreparedBatch:
     pages: list[KeptPage] = []
     if sides:
         ocr_pdf = _ocr(sides, work)
-        removed = _drop_double_feeds(sides, dropped)
+        removed = _drop_double_feeds(sides, dropped, {sheet for sheet, _ in card_sides})
         pages = [KeptPage(0, s.sheet, s.side, s.text.strip()) for s in sides if s not in removed]
         _write_pages(ocr_pdf, [sides.index(s) for s in removed], pages, work)
 
+    cards = [
+        NoteCard(sheet, 1 + sum(1 for page in pages if page.sheet < sheet), names)
+        for sheet, names in card_sides
+    ]
     dropped.sort(key=lambda d: (d.sheet, d.side != "front"))
-    batch = PreparedBatch(pages, dropped)
+    batch = PreparedBatch(pages, dropped, cards)
     batch.save(work / "pages.json")
     return batch
 
@@ -276,7 +358,7 @@ class _Side:
 def _ocr(sides: list[_Side], work: Path) -> Path:
     """Straighten, rotate, and add a text layer; fills in each side's text."""
     assembled = work / "assembled.pdf"
-    layout = img2pdf.get_fixed_dpi_layout_fun((300, 300))
+    layout = img2pdf.get_fixed_dpi_layout_fun((SCAN_DPI, SCAN_DPI))
     assembled.write_bytes(img2pdf.convert([str(s.image) for s in sides], layout_fun=layout))
     ocr_pdf = work / "ocr.pdf"
     sidecar = work / "ocr.txt"
@@ -298,15 +380,23 @@ def _ocr(sides: list[_Side], work: Path) -> Path:
     return ocr_pdf
 
 
-def _drop_double_feeds(sides: list[_Side], dropped: list[DroppedPage]) -> list[_Side]:
-    """Find sheets that repeat the sheet before them; returns their sides."""
+def _drop_double_feeds(
+    sides: list[_Side], dropped: list[DroppedPage], card_sheets: set[int]
+) -> list[_Side]:
+    """Find sheets that repeat the sheet before them; returns their sides.
+
+    A sheet after a note card is never a double feed of a sheet before it: the card was fed in
+    between, so the same paper in two sections is two copies.
+    """
     sheets: dict[int, list[_Side]] = {}
     for side in sides:
         sheets.setdefault(side.sheet, []).append(side)
 
     removed: list[_Side] = []
     previous: list[_Side] | None = None
-    for sheet_sides in sheets.values():
+    for sheet, sheet_sides in sheets.items():
+        if previous and any(previous[0].sheet < card < sheet for card in card_sheets):
+            previous = None
         text = "\n".join(s.text for s in sheet_sides)
         if previous and _same_sheet("\n".join(s.text for s in previous), text):
             detail = f"same as sheet {previous[0].sheet}"
@@ -326,7 +416,6 @@ def _write_pages(ocr_pdf: Path, remove: list[int], pages: list[KeptPage], work: 
         pdf.save(prepared)
 
     previews = work / "pages"
-    previews.mkdir(exist_ok=True)
     document = pypdfium2.PdfDocument(prepared)
     try:
         for number, page in enumerate(pages, start=1):
@@ -335,6 +424,27 @@ def _write_pages(ocr_pdf: Path, remove: list[int], pages: list[KeptPage], work: 
             bitmap.to_pil().save(previews / f"page-{number:03d}.png")
     finally:
         document.close()
+
+
+def _card_previews(
+    images: list[NDArray[np.uint8]],
+    regions: list[show_through.Region],
+    blank: list[bool],
+    card: int,
+    previews: Path,
+) -> list[str]:
+    """Save each marked side of note card number `card`, as scanned; returns the file names."""
+    names = []
+    for offset, image in enumerate(images):
+        if blank[offset]:
+            continue
+        name = f"note-{card:02d}-{'front' if offset == 0 else 'back'}.png"
+        region = note_card_region(image) or regions[offset]
+        scale = PREVIEW_DPI / SCAN_DPI
+        small = cv2.resize(image[region], None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(previews / name), small)
+        names.append(name)
+    return names
 
 
 if __name__ == "__main__":

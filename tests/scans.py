@@ -54,6 +54,30 @@ def side(lines: list[str] | None, *, skew: float = 0, upside_down: bool = False)
     return scan.convert("RGB")
 
 
+PINK = (245, 190, 210)
+CARD = (1200, 1800)  # 4 by 6 inches at 300 dpi
+
+
+def card(
+    lines: list[str] | None,
+    *,
+    color: tuple[int, int, int] = PINK,
+    size: tuple[int, int] = CARD,
+    landscape: bool = False,
+) -> Image.Image:
+    """A side of a card or other paper of `size` and `color`, as the scanner delivers it."""
+    width, height = (size[1], size[0]) if landscape else size
+    paper = Image.new("RGB", (width, height), color)
+    if lines:
+        draw = ImageDraw.Draw(paper)
+        font = ImageFont.load_default(size=56)
+        for row, line in enumerate(lines):
+            draw.text((100, 120 + row * 110), line, fill=(25, 25, 60), font=font)
+    scan = Image.new("RGB", (SCAN_WIDTH, height), (BACKGROUND,) * 3)
+    scan.paste(paper, ((SCAN_WIDTH - width) // 2, 0))
+    return scan
+
+
 def show_through(lines: list[str]) -> Image.Image:
     """A blank back side with the front's print faintly visible through the paper."""
     faint = side(lines).convert("L").point(lambda v: 243 - (243 - v) // 12)
