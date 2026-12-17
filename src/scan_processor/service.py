@@ -64,6 +64,12 @@ async def healthz(_: Request) -> PlainTextResponse:
     return PlainTextResponse("ok\n")
 
 
+def _not_health_check(record: logging.LogRecord) -> bool:
+    """Keeps the kubelet's probe, every few seconds, out of uvicorn's access log."""
+    # uvicorn's access record arguments: client, method, path, HTTP version, status.
+    return not (isinstance(record.args, tuple) and record.args[2:3] == ("/healthz",))
+
+
 Background = Callable[[], Coroutine[Any, Any, None]]
 
 
@@ -129,4 +135,5 @@ def run(settings: Settings, host: str, port: int) -> None:
 
     pi = PiDeployer(settings, share_dir() / "pi")
     app = create_app(intake, [mirror.run, build_index, worker.run, pi.run])
+    logging.getLogger("uvicorn.access").addFilter(_not_health_check)
     uvicorn.run(app, host=host, port=port, log_level="info")
