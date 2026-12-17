@@ -7,6 +7,8 @@ these variables, so the repository itself stays free of personal data.
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from pathlib import Path
 from typing import cast, get_args
 
@@ -40,7 +42,7 @@ class Settings:
     smtp_host: str
     smtp_port: int
     report_from: str
-    report_to: str
+    report_to: tuple[str, ...]
     pi_ssh_host: str
     pi_ssh_user: str
     pi_ssh_key: str
@@ -92,6 +94,23 @@ _DEFAULTS = {
 }
 
 
+def _addresses(name: str, value: str) -> tuple[str, ...]:
+    """Parse comma-separated bare addresses.
+
+    Checked at start because a bad address would otherwise surface only when a batch's report is
+    sent, after its documents are filed.
+    """
+    addresses = []
+    for part in filter(None, (part.strip() for part in value.split(","))):
+        try:
+            addresses.append(Address(addr_spec=part).addr_spec)
+        except (ValueError, HeaderParseError) as error:
+            raise SettingsError(f"{name} has an invalid address: {part}") from error
+    if not addresses:
+        raise SettingsError(f"{name} has no addresses")
+    return tuple(addresses)
+
+
 def load(env: Mapping[str, str] = os.environ) -> Settings:
     """Read settings, naming every missing variable at once.
 
@@ -127,7 +146,7 @@ def load(env: Mapping[str, str] = os.environ) -> Settings:
         smtp_host=get("SMTP_HOST"),
         smtp_port=smtp_port,
         report_from=env["REPORT_FROM"],
-        report_to=env["REPORT_TO"],
+        report_to=_addresses("REPORT_TO", env["REPORT_TO"]),
         pi_ssh_host=env["PI_SSH_HOST"],
         pi_ssh_user=get("PI_SSH_USER"),
         pi_ssh_key=env["PI_SSH_KEY"],

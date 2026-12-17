@@ -1,13 +1,17 @@
 """The report lists everything a person may need to check against the paper."""
 
 import re
+import socket
 from email.message import EmailMessage
 from html import unescape
+
+from aiosmtpd.controller import Controller
+from aiosmtpd.smtp import Envelope
 
 from scan_processor.batches import BatchState
 from scan_processor.pages import DroppedPage, KeptPage, PreparedBatch
 from scan_processor.plan import DroppedDocument, FiledDocument, FilingPlan
-from scan_processor.report import failure_report, filed_report
+from scan_processor.report import Mailer, failure_report, filed_report
 
 
 def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
@@ -92,6 +96,33 @@ def test_a_failed_batch_asks_for_attention() -> None:
     for part in parts(message):
         assert "tried again" in part
         assert "more detail" in part
+
+
+def test_the_report_reaches_every_recipient() -> None:
+    recipients = ["a@example.test", "b@example.test"]
+    received: list[Envelope] = []
+
+    class Record:
+        async def handle_DATA(self, server: object, session: object, envelope: Envelope) -> str:
+            received.append(envelope)
+            return "250 OK"
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    relay = Controller(Record(), hostname="127.0.0.1", port=port)
+    relay.start()
+    try:
+        state = BatchState("2026-12-10_182400", "x", "2026-12-10T18:24:00+00:00")
+        state.fail("PdfError: unable to read the scan")
+        mailer = Mailer("127.0.0.1", port, "scans@example.test", recipients)
+        mailer.send(failure_report(state, "0123456789abcdef"))
+    finally:
+        relay.stop()
+
+    [envelope] = received
+    assert envelope.rcpt_tos == recipients
+    assert envelope.mail_from == "scans@example.test"
 
 
 def parts(message: EmailMessage) -> tuple[str, str]:

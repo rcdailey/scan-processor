@@ -29,6 +29,17 @@ def test_a_trailing_newline_from_the_secret_store_is_not_part_of_a_value() -> No
     assert loaded.opencloud_app_token == value
 
 
+def test_reports_go_to_each_listed_address() -> None:
+    loaded = settings.load({**FULL, "REPORT_TO": "a@example.test, b@example.test,"})
+    assert loaded.report_to == ("a@example.test", "b@example.test")
+
+
+@pytest.mark.parametrize("value", ["a@example.test; b@example.test", "Me <a@example.test>", ","])
+def test_an_unusable_recipient_list_stops_the_start(value: str) -> None:
+    with pytest.raises(settings.SettingsError, match="REPORT_TO"):
+        settings.load({**FULL, "REPORT_TO": value})
+
+
 def test_defaults_fill_optional_values() -> None:
     loaded = settings.load(FULL)
     assert loaded.claude_model == "claude-opus-5-5"

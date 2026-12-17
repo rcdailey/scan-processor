@@ -11,6 +11,7 @@ sending because many mail clients drop `<style>` blocks.
 """
 
 import smtplib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.message import EmailMessage
@@ -187,14 +188,14 @@ def _message(
 class Mailer:
     """Sends through an unauthenticated relay inside the cluster."""
 
-    def __init__(self, host: str, port: int, sender: str, recipient: str) -> None:
+    def __init__(self, host: str, port: int, sender: str, recipients: Sequence[str]) -> None:
         self._host, self._port = host, port
-        self._sender, self._recipient = sender, recipient
+        self._sender, self._recipients = sender, recipients
 
     def send(self, message: EmailMessage) -> None:
         # A retried send gets the same message; replace rather than repeat the headers.
         del message["From"], message["To"]
         message["From"] = self._sender
-        message["To"] = self._recipient
+        message["To"] = ", ".join(self._recipients)
         with smtplib.SMTP(self._host, self._port, timeout=60) as smtp:
             smtp.send_message(message)

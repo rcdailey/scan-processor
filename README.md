@@ -26,7 +26,7 @@ All settings come from environment variables. Personal values live only there.
 | `CLAUDE_EFFORT`           | Reasoning effort; default `high`                                      |
 | `SMTP_HOST`, `SMTP_PORT`  | Mail relay; default `smtp-relay.network:587`, no authentication       |
 | `REPORT_FROM`             | Sender of batch reports                                               |
-| `REPORT_TO`               | Recipient of batch reports                                            |
+| `REPORT_TO`               | Recipients of batch reports, comma-separated bare addresses           |
 | `PI_SSH_HOST`             | The scanner Pi                                                        |
 | `PI_SSH_USER`             | Login on the Pi limited to the install command; default `scan-deploy` |
 | `PI_SSH_KEY`              | Private SSH key for that login                                        |
