@@ -39,6 +39,10 @@ log = logging.getLogger(__name__)
 PAGE_TEXT_LIMIT = 8000
 MAX_TURNS = 60
 TOOLS = ["Read", "Glob", "Grep"]
+# A file the agent reads comes back as one message from Claude Code, and the SDK fails the whole
+# run when a message exceeds this size. A 452 KiB one-page PDF exceeded the SDK's 1 MiB default;
+# the largest filed PDF is about 95 MiB, so this leaves room for it at the same ratio.
+MAX_MESSAGE_BYTES = 256 * 2**20
 
 
 class UsageLimited(Exception):
@@ -189,6 +193,7 @@ async def propose(
         cwd=str(mirror),
         add_dirs=[str(previews)],
         max_turns=MAX_TURNS,
+        max_buffer_size=MAX_MESSAGE_BYTES,
         output_format={"type": "json_schema", "schema": PROPOSAL_SCHEMA},
         hooks={
             "PreToolUse": [
