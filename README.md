@@ -51,8 +51,9 @@ report's last lines:
 | `work/plan.json`                | The checked filing plan that was filed                       |
 
 `transcript.jsonl` holds every message of the run: tool calls and their results, and Claude's
-summarized reasoning. `run.json` holds the build, model, effort, outcome, turns, usage, and the raw
-proposal before the standard checks.
+summarized reasoning. Files read as images or PDFs appear by path and size only; their content is
+left out. `run.json` holds the build, model, effort, outcome, turns, usage, and the raw proposal
+before the standard checks.
 
 In `work/cleanup/`, `side-NNN-removed.jpg` shows what was taken from scanned side NNN, four times
 darker than it was: show-through appears as the other side's mirrored print, and a lost mark as

@@ -40,6 +40,9 @@ OCR_JOBS = 2
 MIN_TEXT_CHARS = 50
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 DOCUMENT_SUFFIXES = {".pdf", *IMAGE_SUFFIXES}
+# OCRmyPDF's note in its text output for pages it did not read because they already had text,
+# such as a scanning app's stamp. It is not the document's text.
+OCR_SKIPPED = re.compile(r"\[OCR skipped on page\(s\) \d+(?:-\d+)?\]")
 CANDIDATE_CONTAINMENT = 0.5
 MIN_PAGE_SHINGLES = 20
 
@@ -201,6 +204,13 @@ class DocumentIndex:
                 "INSERT INTO shingles (hash, path) VALUES (?, ?)",
                 [(shingle, key) for shingle in shingles(text)],
             )
+
+    def text(self, path: str) -> str | None:
+        """The indexed text of the filed document at `path` (relative to the tree root), or None
+        when it is not indexed."""
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT text FROM documents WHERE path = ?", (path,)).fetchone()
+        return None if row is None else OCR_SKIPPED.sub("", str(row[0]))
 
     def candidates(self, text: str, limit: int = 5) -> list[Candidate]:
         """Filed documents that contain most of `text`, best first."""

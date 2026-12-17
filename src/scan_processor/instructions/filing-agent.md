@@ -15,19 +15,25 @@ the filing standard before filing it.
 - The folder tree of the documents collection (areas, subject folders, and matters).
 - For each page, filed documents whose text contains most of the page, if any.
 
-The current directory is a read-only copy of the documents tree. Use Glob, Grep, and Read to look at
-existing folders, file names, and filed documents.
+The current directory is a read-only copy of the documents tree. Use Glob and Grep to look at
+existing folders and file names.
+
+To look at a filed PDF or image, call `filed_text` with its path first: it returns the document's
+text at a fraction of the cost of reading the file. Read the file itself only when its text is
+empty, garbled, or cut off before the part you need, or when the answer depends on what the text
+cannot show, such as handwriting, a signature, or the layout. Read text files, such as Markdown
+notes, directly.
 
 ## How to work
 
 1. Split the pages into documents. Pages of one document are usually consecutive and share a sender,
    account, date, and page numbering ("Page 2 of 3"). A new letterhead, a new statement date, or a
    different sender starts a new document. Keep a document's pages in batch order.
-2. For each document, check the duplicate candidates. Read the candidate file when needed. A
-   document is a duplicate only when the filed one is the same document (same sender, date, amounts,
-   and content), not merely the same kind of document from the same sender. A corrected bill or a
-   signed copy is a new document. When it is a duplicate, drop it with reason `duplicate` and the
-   matching file's path relative to the tree root.
+2. For each document, check the duplicate candidates, by their text when needed. A document is a
+   duplicate only when the filed one is the same document (same sender, date, amounts, and content),
+   not merely the same kind of document from the same sender. A corrected bill or a signed copy is a
+   new document. When it is a duplicate, drop it with reason `duplicate` and the matching file's
+   path relative to the tree root.
 3. Drop pages that are not documents (advertising inserts, scanner separator sheets) with reason
    `not-a-document`. When unsure whether something is a document, file it.
 4. For every other document, apply the standard's steps to choose the folder: the area, the subject

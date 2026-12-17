@@ -1,11 +1,17 @@
 """The agent can read the documents tree and the batch, and nothing else on the machine."""
 
+import functools
 from pathlib import Path
 from typing import Any
 
+import fake_claude
 import pytest
+from scans import RECEIPT, text_pdf
 
-from scan_processor.agent import confine, folder_tree
+from scan_processor import agent
+from scan_processor.agent import FILED_TEXT_TOOL, confine, filed_text_tool, folder_tree
+from scan_processor.index import DocumentIndex
+from scan_processor.pages import KeptPage, PreparedBatch
 
 
 async def decision(hook: Any, tool: str, tool_input: dict[str, str]) -> str:
@@ -26,6 +32,10 @@ async def decision(hook: Any, tool: str, tool_input: dict[str, str]) -> str:
         ("Glob", {"pattern": "../**", "path": "{mirror}"}, "deny"),
         ("Grep", {"pattern": "/etc/passwd", "path": "{mirror}"}, "allow"),
         ("Grep", {"pattern": "token", "path": "/var/run"}, "deny"),
+        (FILED_TEXT_TOOL, {"path": "Home/bill.pdf"}, "allow"),
+        (FILED_TEXT_TOOL, {"path": "{mirror}/Home/bill.pdf"}, "allow"),
+        (FILED_TEXT_TOOL, {"path": "/etc/passwd"}, "deny"),
+        (FILED_TEXT_TOOL, {"path": "{mirror}/../secret"}, "deny"),
     ],
 )
 async def test_reads_are_confined(
@@ -35,6 +45,71 @@ async def test_reads_are_confined(
     hook = confine([mirror, previews])
     filled = {k: v.format(mirror=mirror, previews=previews) for k, v in tool_input.items()}
     assert await decision(hook, tool, filled) == expected
+
+
+RECEIPT_PATH = "Home/2024-06-02 Corner Hardware - Receipt.pdf"
+STAMP_PATH = "Home/2019-05-18 Employer - Pay Stub.pdf"
+
+
+@pytest.fixture
+async def filed_text(tmp_path: Path) -> Any:
+    """The agent's filed_text tool over a tree with a receipt and a scan carrying only an app's
+    stamp as text (the index's OCR skips such pages, so it holds no readable text)."""
+    mirror = tmp_path / "documents"
+    text_pdf(mirror / RECEIPT_PATH, RECEIPT)
+    text_pdf(mirror / STAMP_PATH, ["Scanned with CamScanner"])
+    index = DocumentIndex(mirror, tmp_path / "index")
+    await index.refresh()
+    tool = filed_text_tool(index, mirror)
+
+    async def answer(path: str) -> tuple[str, bool]:
+        result = await tool.handler({"path": path.format(mirror=mirror)})
+        return result["content"][0]["text"], bool(result.get("is_error"))
+
+    return answer
+
+
+@pytest.mark.parametrize("path", [RECEIPT_PATH, f"{{mirror}}/{RECEIPT_PATH}"])
+async def test_filed_text_returns_a_documents_text(filed_text: Any, path: str) -> None:
+    text, is_error = await filed_text(path)
+    assert RECEIPT[0] in text
+    assert not is_error
+
+
+async def test_filed_text_says_when_a_document_has_no_readable_text(filed_text: Any) -> None:
+    assert await filed_text(STAMP_PATH) == ("(no readable text)", False)
+
+
+async def test_filed_text_says_when_a_file_is_not_indexed(filed_text: Any) -> None:
+    text, is_error = await filed_text("Home/notes.md")
+    assert text.startswith("Not in the index")
+    assert is_error
+
+
+async def test_the_transcript_names_files_read_but_leaves_out_their_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Path(__file__).with_name("fake_claude.py")
+    monkeypatch.setenv("CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK", "1")
+    monkeypatch.setattr(
+        agent, "ClaudeAgentOptions", functools.partial(agent.ClaudeAgentOptions, cli_path=fake)
+    )
+    mirror, work = tmp_path / "documents", tmp_path / "work"
+    (mirror / "Home").mkdir(parents=True)
+    (work / "pages").mkdir(parents=True)
+    record = work / "agent" / "attempt-1"
+    batch = PreparedBatch(pages=[KeptPage(1, 1, "front", "Riverside Water")], dropped=[])
+    index = DocumentIndex(mirror, tmp_path / "index")
+
+    proposal = await agent.propose(
+        batch, work, mirror, index, "model", "high", "token", record, "build"
+    )
+
+    assert proposal == {"documents": [], "dropped": []}
+    transcript = (record / "transcript.jsonl").read_text()
+    assert fake_claude.FILE in transcript
+    assert fake_claude.ENCODED not in transcript
+    assert f"<{len(fake_claude.ENCODED)} base64 characters omitted>" in transcript
 
 
 def test_the_folder_tree_lists_filing_targets_only(tmp_path: Path) -> None:

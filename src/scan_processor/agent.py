@@ -1,8 +1,9 @@
 """One Claude run per batch: proposes how the batch splits, and where each document is filed.
 
 Claude runs through the Claude Agent SDK with the subscription token from the environment. It may
-only read: Read, Glob, and Grep are its only tools, and a hook confines them to the mirror and the
-batch's preview images, so it cannot see credentials elsewhere on the filesystem. Its answer is a
+only read: Read, Glob, and Grep, plus `filed_text` for a filed document's text from the index, are
+its only tools, and a hook confines them to the mirror and the batch's preview images, so it
+cannot see credentials elsewhere on the filesystem. Its answer is a
 structured proposal (see `plan.PROPOSAL_SCHEMA`) that `plan.validate` checks before anything is
 filed.
 """
@@ -24,11 +25,14 @@ from claude_agent_sdk import (
     HookMatcher,
     RateLimitEvent,
     ResultMessage,
+    SdkMcpTool,
+    create_sdk_mcp_server,
     query,
+    tool,
 )
 from claude_agent_sdk.types import EffortLevel, HookContext, HookInput, HookJSONOutput
 
-from scan_processor.index import DocumentIndex
+from scan_processor.index import OCR_PAGES, TEXT_PAGES, DocumentIndex
 from scan_processor.pages import PreparedBatch
 from scan_processor.plan import PROPOSAL_SCHEMA
 from scan_processor.settings import Settings, share_dir
@@ -39,6 +43,10 @@ log = logging.getLogger(__name__)
 PAGE_TEXT_LIMIT = 8000
 MAX_TURNS = 60
 TOOLS = ["Read", "Glob", "Grep"]
+# Returns a filed document's text from the index: far fewer tokens than reading the PDF or image,
+# which Claude receives as a picture of every page.
+FILED_TEXT_SERVER = "index"
+FILED_TEXT_TOOL = f"mcp__{FILED_TEXT_SERVER}__filed_text"
 # A file the agent reads comes back as one message from Claude Code, and the SDK fails the whole
 # run when a message exceeds this size. A 452 KiB one-page PDF exceeded the SDK's 1 MiB default;
 # the largest filed PDF is about 95 MiB, so this leaves room for it at the same ratio.
@@ -160,6 +168,44 @@ def confine(roots: list[Path]) -> Any:
     return hook
 
 
+def filed_text_tool(index: DocumentIndex, mirror: Path) -> SdkMcpTool[Any]:
+    """The agent's tool for reading filed documents' text from the index."""
+
+    @tool(
+        "filed_text",
+        f"The text of a filed PDF or image, by its path in the documents tree (relative to the"
+        f" tree root, or absolute). Covers the first {TEXT_PAGES} pages ({OCR_PAGES} for scans"
+        f" without a text layer); says so when the file has no readable text.",
+        {"path": str},
+    )
+    async def filed_text(args: dict[str, Any]) -> dict[str, Any]:
+        path = Path(str(args["path"]))
+        if path.is_absolute() and path.is_relative_to(mirror):
+            path = path.relative_to(mirror)
+        text = await asyncio.to_thread(index.text, path.as_posix())
+        if text is None:
+            reply = "Not in the index: only PDFs and images inside an area are indexed."
+            return {"content": [{"type": "text", "text": reply}], "is_error": True}
+        return {"content": [{"type": "text", "text": text.strip() or "(no readable text)"}]}
+
+    return filed_text
+
+
+def _without_file_data(value: Any) -> Any:
+    """`value` with every base64-encoded file replaced by its length. Files the agent reads
+    arrive encoded in the messages; the tool call before each names the file."""
+    if isinstance(value, list):
+        return [_without_file_data(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    cleaned = {key: _without_file_data(item) for key, item in value.items()}
+    if value.get("type") == "base64" and isinstance(value.get("data"), str):
+        cleaned["data"] = f"<{len(value['data'])} base64 characters omitted>"
+    if isinstance(value.get("base64"), str):
+        cleaned["base64"] = f"<{len(value['base64'])} base64 characters omitted>"
+    return cleaned
+
+
 async def propose(
     batch: PreparedBatch,
     work: Path,
@@ -176,8 +222,9 @@ async def propose(
     """Run the agent once and return its proposal; raises UsageLimited or AgentFailed.
 
     Everything about the run is written to `record`: the prompt, every message (tool calls,
-    their results, and summarized reasoning), and `run.json` with the outcome, usage, and raw
-    proposal. `ignore` lists files filed from this batch earlier, for replays.
+    their results without the content of files read as images or PDFs, and summarized
+    reasoning), and `run.json` with the outcome, usage, and raw proposal. `ignore` lists files
+    filed from this batch earlier, for replays.
     """
     previews = work / "pages"
     options = ClaudeAgentOptions(
@@ -187,7 +234,12 @@ async def propose(
         env={"CLAUDE_CODE_OAUTH_TOKEN": oauth_token},
         system_prompt=system_prompt(),
         tools=TOOLS,
-        allowed_tools=TOOLS,
+        mcp_servers={
+            FILED_TEXT_SERVER: create_sdk_mcp_server(
+                FILED_TEXT_SERVER, tools=[filed_text_tool(index, mirror)]
+            )
+        },
+        allowed_tools=[*TOOLS, FILED_TEXT_TOOL],
         permission_mode="dontAsk",
         setting_sources=[],
         cwd=str(mirror),
@@ -198,7 +250,7 @@ async def propose(
         hooks={
             "PreToolUse": [
                 HookMatcher(
-                    matcher="|".join(TOOLS),
+                    matcher="|".join([*TOOLS, FILED_TEXT_TOOL]),
                     hooks=[confine([mirror, previews])],
                     on_failure="block",
                 )
@@ -284,7 +336,7 @@ async def _run(
     resets_at: float | None = None
     limited = False
     async for message in query(prompt=prompt, options=options):
-        entry = {"type": type(message).__name__, **asdict(message)}
+        entry = _without_file_data({"type": type(message).__name__, **asdict(message)})
         transcript.write(json.dumps(entry, default=str) + "\n")
         if isinstance(message, RateLimitEvent):
             if message.rate_limit_info.status == "rejected":
