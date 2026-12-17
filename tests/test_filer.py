@@ -83,11 +83,16 @@ async def test_documents_land_at_their_planned_paths(
     filer = Filer(f"{space.url}{space.dav()}", space.user, space.app_token)
     state = BatchState("2026-12-10_182400", "x", "now")
     await filer.file(plan(), files(tmp_path), state, saver(None))
+    filed = [d.path for d in plan().documents]
+    links = await filer.links([*filed, "Home/never filed.pdf"])
     await filer.aclose()
 
     assert head(space, f"Home/120 Oak St/{BILL}") == 200
     assert head(space, f"{DISPUTE}/{BILL}") == 200
     assert head(space, "Unfiled/Unknown - Scanned Document.pdf") == 200
+    # The report links each filed document; a path that is not there gets no link.
+    assert sorted(links) == sorted(filed)
+    assert all(link.startswith(f"{space.url}/f/") for link in links.values())
 
 
 @pytest.mark.parametrize("crash_after", [1, 2, 3, 4, 5])

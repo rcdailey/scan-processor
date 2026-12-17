@@ -1,5 +1,9 @@
 """The report lists everything a person may need to check against the paper."""
 
+import re
+from email.message import EmailMessage
+from html import unescape
+
 from scan_processor.batches import BatchState
 from scan_processor.pages import DroppedPage, KeptPage, PreparedBatch
 from scan_processor.plan import DroppedDocument, FiledDocument, FilingPlan
@@ -35,28 +39,65 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
         dropped=[DroppedDocument([3], "duplicate", "same invoice", "Home/old.pdf")],
     )
 
-    message = filed_report(state, batch, plan, "0123456789abcdef")
-    body = message.get_content()
-    assert message["Subject"] == "Scan filed: 2 documents"
+    link = "https://cloud.test/f/abc"
+    links = {"Home/120 Oak St/2024-08-01 Pool Builder - Invoice.pdf": link}
+    message = filed_report(state, batch, plan, "0123456789abcdef", links)
+    assert message["Subject"] == "Scan filed: 2 documents, 1 needs sorting"
+    text, _ = parts(message)
+    assert f"Open: {link}" in text
+    html_body = message.get_body(("html",))
+    assert html_body is not None
+    assert f'<a href="{link}"' in html_body.get_content()
     for expected in (
-        "Home/120 Oak St/2024-08-01 Pool Builder - Invoice.pdf",
+        "2024-08-01 Pool Builder - Invoice.pdf",
+        "in Home/120 Oak St",
+        "Page 1 (sheet 1, front)",
         "New folder: Home/120 Oak St",
         "Copy in dispute: Legal/2024-07 Plaster Dispute/",
-        "Decision: filed with the residence, not the pool project",
+        "filed with the residence, not the pool project",
+        "Sent to Unfiled",
         "Reason: no area fits",
-        "sheet 1 back: blank",
-        "sheet 4 front: fed twice (same as sheet 3)",
-        "page 3 (sheet 3 front): duplicate of Home/old.pdf (same invoice)",
+        "Sheet 1 back",
+        "Blank",
+        "Fed twice: same as sheet 3",
+        "Duplicate of Home/old.pdf",
+        "same invoice",
         "OpenCloud was unavailable",
         "processor build 0123456789ab",
         "scan-processor replay 2026-12-10_182400",
     ):
-        assert expected in body, expected
+        for part in parts(message):
+            assert expected in part, expected
+
+
+def test_pages_name_their_sheets_and_sides() -> None:
+    state = BatchState("2026-12-10_182400", "x", "2026-12-10T18:24:00+00:00")
+    sides = [(1, "front"), (1, "back"), (2, "front"), (2, "back"), (3, "front"), (5, "back")]
+    batch = PreparedBatch(
+        pages=[KeptPage(n, sheet, side, "") for n, (sheet, side) in enumerate(sides, 1)],
+        dropped=[],
+    )
+    plan = FilingPlan([FiledDocument([1, 2, 3, 4, 5, 6], "Money", "A - B.pdf")], [])
+    message = filed_report(state, batch, plan, "0123456789abcdef", {})
+    assert message["Subject"] == "Scan filed: 1 document"
+    text, _ = parts(message)
+    assert "Pages 1-6 (sheets 1-2, both sides; sheet 3, front; sheet 5, back)" in text
 
 
 def test_a_failed_batch_asks_for_attention() -> None:
-    state = BatchState("2026-12-10_182400", "x", "now")
+    state = BatchState("2026-12-10_182400", "x", "2026-12-10T18:24:00+00:00")
     state.fail("PdfError: unable to read the scan\nmore detail")
     message = failure_report(state, "0123456789abcdef")
     assert message["Subject"] == "Scan needs attention: PdfError: unable to read the scan"
-    assert "tried again" in message.get_content()
+    for part in parts(message):
+        assert "tried again" in part
+        assert "more detail" in part
+
+
+def parts(message: EmailMessage) -> tuple[str, str]:
+    """The plain-text body and the HTML body with its tags removed and entities decoded."""
+    text = message.get_body(("plain",))
+    html = message.get_body(("html",))
+    assert text is not None
+    assert html is not None
+    return text.get_content(), unescape(re.sub(r"<[^>]+>", " ", html.get_content()))

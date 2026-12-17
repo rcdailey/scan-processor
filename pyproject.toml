@@ -5,9 +5,12 @@ description = "Turns scanned batches into named, filed, searchable PDFs in OpenC
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "claude-agent-sdk>=0.2.197",
+    "claude-agent-sdk>=0.2.198",
+    "css-inline>=0.28.0",
+    "defusedxml>=0.7.1",
     "httpx>=0.29.0",
     "httpx-sse>=0.4.3",
+    "jinja2>=3.1.6",
     "numpy>=2.5.5",
     "ocrmypdf>=17.15.1",
     "opencv-python-headless>=5.1.0.95",
@@ -21,7 +24,7 @@ dependencies = [
 scan-processor = "scan_processor.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.16,<0.14.0"]
+requires = ["uv_build>=0.13.17,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -30,6 +33,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.7",
+    "types-defusedxml>=0.7.0.20260504",
 ]
 
 [tool.ruff]

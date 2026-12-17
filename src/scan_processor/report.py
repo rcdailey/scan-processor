@@ -3,105 +3,184 @@
 The report is the only place a person sees what the processor decided, so it lists everything
 that could need checking against the paper: each filed document with the agent's decisions, each
 dropped page and why, documents sent to Unfiled and why, dispute copies, and delays.
+
+Each report is built once as sections of entries, then rendered by two templates in `templates/`:
+HTML for mail clients and plain text for the rest, so the two parts cannot list different things.
+The HTML template keeps its styles in a stylesheet, which is moved into `style` attributes before
+sending because many mail clients drop `<style>` blocks.
 """
 
 import smtplib
+from dataclasses import dataclass, field
+from datetime import datetime
 from email.message import EmailMessage
+from itertools import groupby
+
+import css_inline
+from jinja2 import Environment, PackageLoader, StrictUndefined, select_autoescape
 
 from scan_processor.batches import RETENTION_DAYS, BatchState
 from scan_processor.pages import PreparedBatch
-from scan_processor.plan import FilingPlan
+from scan_processor.plan import FiledDocument, FilingPlan
+
+_templates = Environment(
+    loader=PackageLoader("scan_processor"),
+    autoescape=select_autoescape(["html"]),
+    undefined=StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+
+@dataclass
+class _Entry:
+    title: str
+    subtitle: str | None = None
+    facts: list[str] = field(default_factory=list)
+    bullets: list[str] = field(default_factory=list)
+    preformatted: str | None = None
+    link: str | None = None
+
+
+@dataclass
+class _Section:
+    heading: str
+    entries: list[_Entry]
+    tone: str = "normal"
+
+
+def _when(timestamp: str) -> str:
+    """`Wed, Dec 16 at 9:04 PM` in the processor's time zone."""
+    local = datetime.fromisoformat(timestamp).astimezone()
+    return f"{local:%a, %b} {local.day} at {local:%I:%M %p}".replace(" 0", " ")
+
+
+def _ranges(numbers: list[int]) -> str:
+    """`1-3, 5` for 1, 2, 3, 5."""
+    runs = [
+        [n for _, n in run]
+        for _, run in groupby(enumerate(sorted(numbers)), key=lambda pair: pair[1] - pair[0])
+    ]
+    return ", ".join(str(r[0]) if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in runs)
 
 
 def _pages(numbers: list[int], batch: PreparedBatch) -> str:
-    sides = {p.page: f"sheet {p.sheet} {p.side}" for p in batch.pages}
-    label = "page" if len(numbers) == 1 else "pages"
-    return f"{label} {', '.join(str(n) for n in numbers)} ({'; '.join(sides[n] for n in numbers)})"
+    """`Pages 1-6 (sheets 1-3, both sides)`: batch page numbers, which the decisions cite."""
+    sheet_of = {p.page: (p.sheet, p.side) for p in batch.pages}
+    sides: dict[int, set[str]] = {}
+    for number in numbers:
+        sheet, side = sheet_of[number]
+        sides.setdefault(sheet, set()).add(side)
+    label = {frozenset({"front", "back"}): "both sides", frozenset({"front"}): "front"}
+    groups = []
+    for kind, run in groupby(sorted(sides), key=lambda s: label.get(frozenset(sides[s]), "back")):
+        sheets = list(run)
+        noun = "sheet" if len(sheets) == 1 else "sheets"
+        groups.append(f"{noun} {_ranges(sheets)}, {kind}")
+    noun = "Page" if len(numbers) == 1 else "Pages"
+    return f"{noun} {_ranges(numbers)} ({'; '.join(groups)})"
 
 
-def _footer(state: BatchState, build: str) -> list[str]:
-    return [
-        "",
-        f"Batch {state.id}, processor build {build[:12]}. The original scan, cleaned pages, and",
-        f"Claude's full session are kept for {RETENTION_DAYS} days; replay with",
-        f"`scan-processor replay {state.id}` in the processor pod.",
-    ]
+def _document(document: FiledDocument, batch: PreparedBatch, links: dict[str, str]) -> _Entry:
+    facts = [_pages(document.pages, batch)]
+    if document.unfiled_reason:
+        facts.append(f"Reason: {document.unfiled_reason}")
+    facts += [f"New folder: {folder}" for folder in document.created_folders]
+    facts += [f"Copy in dispute: {copy}" for copy in document.dispute_copies]
+    return _Entry(
+        document.name,
+        f"in {document.folder}",
+        facts,
+        document.decisions + document.notes,
+        link=links.get(document.path),
+    )
+
+
+def _footer(state: BatchState, build: str) -> str:
+    return (
+        f"Batch {state.id}, processor build {build[:12]}. The original scan, cleaned pages, and "
+        f"Claude's full session are kept for {RETENTION_DAYS} days. To rerun planning with a "
+        f"newer build, run `scan-processor replay {state.id}` in the processor pod."
+    )
 
 
 def filed_report(
-    state: BatchState, batch: PreparedBatch, plan: FilingPlan, build: str
+    state: BatchState,
+    batch: PreparedBatch,
+    plan: FilingPlan,
+    build: str,
+    links: dict[str, str],
 ) -> EmailMessage:
+    """`links` maps a filed document's path to its OpenCloud link; a missing one shows no link."""
     count = len(plan.documents)
     subject = f"Scan filed: {count} document{'s' if count != 1 else ''}"
+    to_sort = sum(1 for d in plan.documents if d.unfiled_reason)
+    if to_sort:
+        subject += f", {to_sort} need{'s' if to_sort == 1 else ''} sorting"
     sheets = {p.sheet for p in batch.pages} | {d.sheet for d in batch.dropped}
-    lines = [
-        f"Batch {state.id}, received {state.received_at}: {len(sheets)} sheets, "
-        f"{len(batch.pages)} pages with content.",
-        "",
-    ]
+    summary = (
+        f"Scanned {_when(state.received_at)}: {len(sheets)} sheet{'s' if len(sheets) != 1 else ''},"
+        f" {len(batch.pages)} page{'s' if len(batch.pages) != 1 else ''} with content."
+    )
 
-    filed = [d for d in plan.documents if d.unfiled_reason is None]
-    unfiled = [d for d in plan.documents if d.unfiled_reason is not None]
-    if filed:
-        lines.append("Filed:")
-        for document in filed:
-            lines.append(f"- {document.path}")
-            lines.append(f"  {_pages(document.pages, batch)}")
-            lines.extend(f"  New folder: {folder}" for folder in document.created_folders)
-            lines.extend(f"  Copy in dispute: {copy}" for copy in document.dispute_copies)
-            lines.extend(f"  Decision: {decision}" for decision in document.decisions)
-            lines.extend(f"  Note: {note}" for note in document.notes)
-        lines.append("")
+    sections = []
+    unfiled = [_document(d, batch, links) for d in plan.documents if d.unfiled_reason]
     if unfiled:
-        lines.append("Sent to Unfiled (please sort by hand):")
-        for document in unfiled:
-            lines.append(f"- {document.path}")
-            lines.append(f"  {_pages(document.pages, batch)}")
-            lines.append(f"  Reason: {document.unfiled_reason}")
-            lines.extend(f"  Decision: {decision}" for decision in document.decisions)
-            lines.extend(f"  Note: {note}" for note in document.notes)
-        lines.append("")
+        sections.append(_Section("Sent to Unfiled, please sort by hand", unfiled, "attention"))
+    filed = [_document(d, batch, links) for d in plan.documents if not d.unfiled_reason]
+    if filed:
+        sections.append(_Section("Filed", filed))
 
     drops = [
-        f"- sheet {d.sheet} {d.side}: "
-        + ("blank" if d.reason == "blank" else f"fed twice ({d.detail})")
+        _Entry(
+            f"Sheet {d.sheet} {d.side}",
+            "Blank" if d.reason == "blank" else f"Fed twice: {d.detail}",
+        )
         for d in batch.dropped
     ]
     drops += [
-        f"- {_pages(d.pages, batch)}: "
-        + (f"duplicate of {d.matches} ({d.detail})" if d.reason == "duplicate" else d.detail)
+        _Entry(
+            _pages(d.pages, batch),
+            f"Duplicate of {d.matches}" if d.reason == "duplicate" else "Not a document",
+            bullets=[d.detail],
+        )
         for d in plan.dropped
     ]
     if drops:
-        lines += ["Dropped:", *drops, ""]
+        sections.append(_Section("Dropped", drops))
     if state.delays:
-        lines += ["Delays:", *(f"- {delay}" for delay in state.delays), ""]
+        sections.append(_Section("Delays", [_Entry(delay) for delay in state.delays]))
     if not plan.documents and not plan.dropped and not batch.pages:
-        lines += ["Every page was blank, so nothing was filed.", ""]
+        summary += " Every page was blank, so nothing was filed."
 
-    return _message(subject, "\n".join(lines + _footer(state, build)))
+    return _message(subject, [summary], sections, _footer(state, build))
 
 
 def failure_report(state: BatchState, build: str) -> EmailMessage:
-    reason = (state.failure or "unknown error").splitlines()[0][:120]
-    body = "\n".join(
+    failure = state.failure or "unknown error"
+    reason = failure.splitlines()[0][:120]
+    error = _Entry(reason, preformatted=failure if "\n" in failure else None)
+    return _message(
+        f"Scan needs attention: {reason}",
         [
-            f"Batch {state.id}, received {state.received_at}, could not be finished.",
-            "",
-            f"Error: {state.failure}",
-            "",
-            "The scan is kept on the processor and is tried again from this point the next",
-            "time the processor restarts, for example after a fix is deployed.",
-            *_footer(state, build),
-        ]
+            f"The scan from {_when(state.received_at)} could not be finished.",
+            "It is kept on the processor and tried again from this point the next time the "
+            "processor restarts, for example after a fix is deployed.",
+        ],
+        [_Section("Error", [error], "attention")],
+        _footer(state, build),
     )
-    return _message(f"Scan needs attention: {reason}", body)
 
 
-def _message(subject: str, body: str) -> EmailMessage:
+def _message(
+    subject: str, paragraphs: list[str], sections: list[_Section], footer: str
+) -> EmailMessage:
+    context = {"paragraphs": paragraphs, "sections": sections, "footer": footer}
+    html = _templates.get_template("report.html").render(context)
     message = EmailMessage()
     message["Subject"] = subject
-    message.set_content(body)
+    message.set_content(_templates.get_template("report.txt").render(context))
+    message.add_alternative(css_inline.inline(html), subtype="html")
     return message
 
 

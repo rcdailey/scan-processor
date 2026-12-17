@@ -1,0 +1,31 @@
+{% for paragraph in paragraphs %}
+{{ paragraph }}
+
+{% endfor %}
+{% for section in sections %}
+{{ section.heading }}
+{{ "-" * section.heading | length }}
+
+{% for entry in section.entries %}
+{{ entry.title }}
+{% if entry.subtitle %}
+  {{ entry.subtitle }}
+{% endif %}
+{% for fact in entry.facts %}
+  {{ fact }}
+{% endfor %}
+{% if entry.link %}
+  Open: {{ entry.link }}
+{% endif %}
+{% for bullet in entry.bullets %}
+  - {{ bullet }}
+{% endfor %}
+{% if entry.preformatted %}
+
+{{ entry.preformatted }}
+{% endif %}
+
+{% endfor %}
+{% endfor %}
+--
+{{ footer }}

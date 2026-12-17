@@ -64,6 +64,9 @@ class RecordingFiler:
     ) -> None:
         self.filed += [d.path for d in plan.documents]
 
+    async def links(self, paths: list[str]) -> dict[str, str]:
+        return {path: f"https://cloud.test/f/{number}" for number, path in enumerate(paths)}
+
 
 def proposal() -> dict[str, Any]:
     return {
@@ -142,9 +145,11 @@ async def test_a_batch_is_filed_and_reported_after_waiting_out_the_usage_limit(
     ]
     [message] = sent
     assert message["Subject"] == "Scan filed: 2 documents"
-    body = message.get_content()
-    assert "Decision: used the statement date" in body
-    assert "sheet 1 back: blank" in body
+    plain = message.get_body(("plain",))
+    assert plain is not None
+    body = plain.get_content()
+    assert "used the statement date" in body
+    assert "Sheet 1 back\n  Blank" in body
     assert "Claude usage limit reached" in body
     state = store.load(BATCH)
     assert state is not None

@@ -53,6 +53,8 @@ class Files(Protocol):
         save: Callable[[BatchState], None],
     ) -> None: ...
 
+    async def links(self, paths: list[str]) -> dict[str, str]: ...
+
 
 class Worker:
     def __init__(
@@ -125,7 +127,8 @@ class Worker:
                 lambda: self._filer.file(filing_plan, files, state, self._store.save),
             )
 
-        await self._mail(state, report.filed_report(state, batch, filing_plan, self._build))
+        links = await self._links(filing_plan)
+        await self._mail(state, report.filed_report(state, batch, filing_plan, self._build, links))
         self._store.finish(state)
         log.info("batch %s filed and reported", state.id)
 
@@ -177,6 +180,14 @@ class Worker:
                     noted = True
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, MAX_BACKOFF)
+
+    async def _links(self, filing_plan: plan.FilingPlan) -> dict[str, str]:
+        """Links for the report. They are a convenience: without them the report still goes out."""
+        try:
+            return await self._filer.links([d.path for d in filing_plan.documents])
+        except OpenCloudUnavailable as error:
+            log.warning("sending the report without links: %s", error)
+            return {}
 
     async def _mail(self, state: BatchState, message: EmailMessage) -> None:
         await self._patiently(

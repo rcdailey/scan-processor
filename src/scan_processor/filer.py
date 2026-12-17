@@ -16,11 +16,18 @@ from urllib.parse import quote
 
 import httpx
 import pikepdf
+from defusedxml import ElementTree
 
 from scan_processor.batches import BatchState
 from scan_processor.plan import FilingPlan
 
 log = logging.getLogger(__name__)
+
+_NS = {"oc": "http://owncloud.org/ns"}
+_PRIVATE_LINK = (
+    b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+    b"<d:prop><oc:privatelink/></d:prop></d:propfind>"
+)
 
 
 class OpenCloudUnavailable(Exception):
@@ -77,6 +84,23 @@ class Filer:
                 if key not in state.completed_steps:
                     await self._upload(file, target)
                     _record(state, save, key)
+
+    async def links(self, paths: list[str]) -> dict[str, str]:
+        """Each path's OpenCloud link, which opens the file in the web app for any space member.
+
+        A path OpenCloud does not report a link for is left out.
+        """
+        found = {}
+        for path in paths:
+            response = await self._request(
+                "PROPFIND", path, content=_PRIVATE_LINK, headers={"Depth": "0"}
+            )
+            if response.status_code != HTTPStatus.MULTI_STATUS:
+                continue
+            link = ElementTree.fromstring(response.content).findtext(".//oc:privatelink", None, _NS)
+            if link:
+                found[path] = link
+        return found
 
     async def _make_folder(self, folder: str) -> None:
         response = await self._request("MKCOL", folder)
