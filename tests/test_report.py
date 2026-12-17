@@ -61,8 +61,6 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
         "filed with the residence, not the pool project",
         "Sent to Unfiled",
         "Reason: no area fits",
-        "Sheet 1 back",
-        "Blank",
         "Fed twice: same as sheet 3",
         "Duplicate of Home/old.pdf",
         "same invoice",
@@ -72,6 +70,27 @@ def test_the_report_lists_filings_copies_unfiled_drops_and_delays() -> None:
     ):
         for part in parts(message):
             assert expected in part, expected
+
+
+def test_blank_sides_are_counted_in_the_summary_not_listed() -> None:
+    state = BatchState("2026-12-10_182400", "x", "2026-12-10T18:24:00+00:00")
+    plan = FilingPlan([FiledDocument([1, 2, 3], "Money", "A - B.pdf")], [])
+
+    def report_with(blank_sheets: list[int]) -> tuple[str, str]:
+        batch = PreparedBatch(
+            pages=[KeptPage(n, n, "front", "") for n in (1, 2, 3)],
+            dropped=[DroppedPage(s, "back", "blank", "no marks found") for s in blank_sheets],
+        )
+        return parts(filed_report(state, batch, plan, "0123456789abcdef", {}))
+
+    for part in report_with([1, 2, 3]):
+        assert "3 pages with content, 3 blank sides dropped." in part
+        assert "Sheet 1 back" not in part
+        assert "Dropped" not in part
+    for part in report_with([2]):
+        assert "3 pages with content, 1 blank side dropped." in part
+    for part in report_with([]):
+        assert "3 pages with content." in part
 
 
 def test_pages_name_their_sheets_and_sides() -> None:

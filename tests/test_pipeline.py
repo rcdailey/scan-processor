@@ -150,7 +150,7 @@ async def test_a_batch_is_filed_and_reported_after_waiting_out_the_usage_limit(
     assert plain is not None
     body = plain.get_content()
     assert "used the statement date" in body
-    assert "Sheet 1 back\n  Blank" in body
+    assert "1 blank side dropped" in body
     assert "Claude usage limit reached" in body
     state = store.load(BATCH)
     assert state is not None

@@ -3,7 +3,8 @@
 The report is the only place a person sees what the processor decided, so it lists everything
 that could need checking against the paper: each note card as the agent read it, each filed
 document with the agent's decisions, each dropped page and why, documents sent to Unfiled and why,
-dispute copies, and delays.
+dispute copies, and delays. Blank sides are only counted: a large two-sided scan of one-sided
+papers has one per sheet, and none needs checking.
 
 Each report is built once as sections of entries, then rendered by two templates in `templates/`:
 HTML for mail clients and plain text for the rest, so the two parts cannot list different things.
@@ -132,8 +133,12 @@ def filed_report(
     )
     summary = (
         f"Scanned {_when(state.received_at)}: {len(sheets)} sheet{'s' if len(sheets) != 1 else ''},"
-        f" {len(batch.pages)} page{'s' if len(batch.pages) != 1 else ''} with content."
+        f" {len(batch.pages)} page{'s' if len(batch.pages) != 1 else ''} with content"
     )
+    blank = sum(1 for d in batch.dropped if d.reason == "blank")
+    if blank:
+        summary += f", {blank} blank side{'s' if blank != 1 else ''} dropped"
+    summary += "."
 
     sections = []
     if plan.notes:
@@ -146,11 +151,9 @@ def filed_report(
         sections.append(_Section("Filed", filed))
 
     drops = [
-        _Entry(
-            f"Sheet {d.sheet} {d.side}",
-            "Blank" if d.reason == "blank" else f"Fed twice: {d.detail}",
-        )
+        _Entry(f"Sheet {d.sheet} {d.side}", f"Fed twice: {d.detail}")
         for d in batch.dropped
+        if d.reason == "double-feed"
     ]
     drops += [
         _Entry(
