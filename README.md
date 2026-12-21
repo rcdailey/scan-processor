@@ -40,7 +40,7 @@ All settings come from environment variables. Personal values live only there.
 | `OPENCLOUD_USER`          | OpenCloud account the processor uses                                  |
 | `OPENCLOUD_APP_TOKEN`     | App token for that account                                            |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Token from `claude setup-token`                                       |
-| `CLAUDE_MODEL`            | Model; default `claude-opus-5-5`                                      |
+| `CLAUDE_MODEL`            | Model; default `claude-opus-5-6`                                      |
 | `CLAUDE_EFFORT`           | Reasoning effort; default `high`                                      |
 | `SMTP_HOST`, `SMTP_PORT`  | Mail relay; default `smtp-relay.network:587`, no authentication       |
 | `REPORT_FROM`             | Sender of batch reports                                               |

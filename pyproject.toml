@@ -5,7 +5,7 @@ description = "Turns scanned batches into named, filed, searchable PDFs in OpenC
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "claude-agent-sdk>=0.2.198",
+    "claude-agent-sdk>=0.2.201",
     "css-inline>=0.28.0",
     "defusedxml>=0.7.1",
     "httpx>=0.29.0",

@@ -84,7 +84,7 @@ _REQUIRED = (
 )
 
 _DEFAULTS = {
-    "CLAUDE_MODEL": "claude-opus-5-5",
+    "CLAUDE_MODEL": "claude-opus-5-6",
     "CLAUDE_EFFORT": "high",
     "SMTP_HOST": "smtp-relay.network",
     "SMTP_PORT": "587",

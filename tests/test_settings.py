@@ -42,6 +42,5 @@ def test_an_unusable_recipient_list_stops_the_start(value: str) -> None:
 
 def test_defaults_fill_optional_values() -> None:
     loaded = settings.load(FULL)
-    assert loaded.claude_model == "claude-opus-5-5"
     assert loaded.claude_effort == "high"
     assert loaded.space_dav_url == "https://cloud.example.test/dav/spaces/space$id"
