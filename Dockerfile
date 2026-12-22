@@ -25,6 +25,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /tmp app
 
+# Debian packages only Tesseract's small, fast English model. This one, from the same project,
+# replaces it: on hard scans it misreads fewer words, for slightly slower OCR.
+ADD --chmod=644 \
+    --checksum=sha256:8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba \
+    https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata \
+    /usr/share/tesseract-ocr/5/tessdata/eng.traineddata
+
 COPY --from=deps /app/.venv /app/.venv
 COPY docs/filing-standard.md /app/share/docs/filing-standard.md
 COPY pi /app/share/pi
