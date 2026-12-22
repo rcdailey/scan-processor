@@ -2,7 +2,8 @@
 
 This standard says where a document goes in the documents tree and what it is named. An agent filing
 documents without a person present must be able to apply it using only the document and the current
-contents of the tree. Everything already in the tree follows it.
+contents of the tree. Some files in the tree were named before a rule here existed; when their names
+and this standard differ, follow the standard.
 
 A document is a record of the household: a bill, statement, letter, form, report, contract, notice,
 certificate, or similar paper or electronic record. Scans are filed as PDF with a text layer.
@@ -164,7 +165,11 @@ agent leaves them in place and reports them.
 <date> <Source> - <Description>.<ext>
 ```
 
-Example: `2024-03-15 City Water - Water Bill.pdf`
+Example: `2024-03-15 City Water - Water Bill (120 Oak St).pdf`
+
+A file name identifies its document without the folder path, because documents leave the tree, for
+example as email attachments. Anything a reader needs to recognize the document is in the name, even
+when a folder already says it.
 
 ### Date
 
@@ -201,12 +206,21 @@ member who wrote it.
 ### Description
 
 The description says what the document is in a few words: `Water Bill`, `Lab Results`,
-`Purchase Agreement`, `Explanation of Benefits`. Add detail only when it tells documents in the same
-folder apart:
+`Purchase Agreement`, `Explanation of Benefits`. Put added details in parentheses after it,
+separated by commas, unless they read naturally as part of it: `Consent Form (Sam, Signed)`,
+`Auto Policy`.
 
-- the person's or subject's name, for a loose file in an area folder;
-- a covered period that differs from the document date, such as `Tax Year 2024` or
-  `Policy 2025-2026`;
+Always include these, unless the name already says them:
+
+- the person, pet, vehicle, or residence the document is about, written as its subject folder is
+  named. Name each one when there are several, such as `Checkups (Sam and Alex)`, and none when the
+  document is about the whole household;
+- the coverage type, tax year, or matter, when the document could not be recognized without it, such
+  as `W-2 (Sam, Tax Year 2024)`.
+
+Add other detail only when it tells similar documents apart:
+
+- a covered period that differs from the document date, such as `Policy 2025-2026`;
 - a part number for a document split across files: `Part 1`, `Part 2`;
 - a version, for successive drafts: `v1`, `v2`;
 - `Signed` for the signed copy of a form also kept unsigned.
